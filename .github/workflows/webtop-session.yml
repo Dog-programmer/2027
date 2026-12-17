@@ -9,7 +9,7 @@ permissions:
 jobs:
   webtop-session:
     runs-on: ubuntu-latest
-    timeout-minutes: 190
+    timeout-minutes: 195
 
     steps:
       - name: Run Python Webtop Orchestrator
@@ -20,7 +20,9 @@ jobs:
           import os
           import re
           import sys
+          import json
           import time
+          import base64
           import shutil
           import signal
           import string
@@ -29,6 +31,7 @@ jobs:
           import subprocess
           import urllib.request
           import urllib.error
+          from urllib.parse import urlparse
           from pathlib import Path
 
           SESSION_DURATION = 10800  # 3 hours in seconds
@@ -77,21 +80,23 @@ jobs:
               stop_event.set()
 
 
-          def ensure_docker() -> None:
-              log("Checking Docker installation...")
-              if shutil.which("docker") is None:
-                  log("Docker not found. Installing docker.io via apt...")
-                  run_cmd(["apt-get", "update", "-y"], use_sudo=True)
-                  run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True)
+          def basic_auth_header(username: str, password: str) -> dict[str, str]:
+              token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+              return {"Authorization": f"Basic {token}"}
 
-              # Ensure Docker daemon is running
+
+          def ensure_docker() -> None:
+              log("[1/5] Checking and configuring Docker...")
+              if shutil.which("docker") is None:
+                  run_cmd(["apt-get", "update", "-y"], use_sudo=True, capture_output=True)
+                  run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True, capture_output=True)
+
               info_check = run_cmd(
                   ["docker", "info"], use_sudo=True, check=False, capture_output=True
               )
               if info_check.returncode != 0:
-                  log("Starting Docker daemon...")
-                  run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False)
-                  run_cmd(["service", "docker", "start"], use_sudo=True, check=False)
+                  run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False, capture_output=True)
+                  run_cmd(["service", "docker", "start"], use_sudo=True, check=False, capture_output=True)
 
                   for _ in range(15):
                       if run_cmd(
@@ -106,7 +111,7 @@ jobs:
 
 
           def ensure_cloudflared() -> None:
-              log("Checking Cloudflared installation...")
+              log("[2/5] Checking and installing Cloudflared from official repository...")
               if shutil.which("cloudflared") is None:
                   arch_res = run_cmd(
                       ["dpkg", "--print-architecture"], check=True, capture_output=True
@@ -116,16 +121,17 @@ jobs:
                       f"https://github.com/cloudflare/cloudflared/releases/latest/download/"
                       f"cloudflared-linux-{arch}.deb"
                   )
-                  log(f"Downloading Cloudflared from official repository ({download_url})...")
                   urllib.request.urlretrieve(download_url, TEMP_DEB_PATH)
 
-                  log("Installing Cloudflared package...")
                   install_res = run_cmd(
-                      ["dpkg", "-i", str(TEMP_DEB_PATH)], use_sudo=True, check=False
+                      ["dpkg", "-i", str(TEMP_DEB_PATH)],
+                      use_sudo=True,
+                      check=False,
+                      capture_output=True,
                   )
                   if install_res.returncode != 0:
-                      run_cmd(["apt-get", "update", "-y"], use_sudo=True)
-                      run_cmd(["apt-get", "install", "-f", "-y"], use_sudo=True)
+                      run_cmd(["apt-get", "update", "-y"], use_sudo=True, capture_output=True)
+                      run_cmd(["apt-get", "install", "-f", "-y"], use_sudo=True, capture_output=True)
 
                   if TEMP_DEB_PATH.exists():
                       TEMP_DEB_PATH.unlink(missing_ok=True)
@@ -139,11 +145,32 @@ jobs:
               return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
-          def start_webtop(password: str) -> None:
-              log(f"Pulling image {IMAGE_NAME} (this may take a couple of minutes)...")
-              run_cmd(["docker", "pull", IMAGE_NAME], use_sudo=True)
+          def is_container_running() -> bool:
+              res = run_cmd(
+                  ["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=5,
+              )
+              return res.returncode == 0 and res.stdout.strip().lower() == "true"
 
-              # Clean any pre-existing container with the same name
+
+          def is_desktop_os_booted() -> bool:
+              # Verify XFCE session and panel/window manager processes are alive inside the container
+              check_cmd = [
+                  "docker", "exec", CONTAINER_NAME,
+                  "sh", "-c",
+                  "pgrep -f xfce4-session >/dev/null && (pgrep -f xfce4-panel >/dev/null || pgrep -f xfwm4 >/dev/null)",
+              ]
+              res = run_cmd(check_cmd, use_sudo=True, check=False, capture_output=True, timeout=5)
+              return res.returncode == 0
+
+
+          def start_webtop_and_wait_ready(password: str) -> None:
+              log(f"[3/5] Pulling and starting {IMAGE_NAME}...")
+              run_cmd(["docker", "pull", IMAGE_NAME], use_sudo=True, capture_output=True)
+
               run_cmd(
                   ["docker", "rm", "-f", CONTAINER_NAME],
                   use_sudo=True,
@@ -151,7 +178,6 @@ jobs:
                   capture_output=True,
               )
 
-              log(f"Starting container {CONTAINER_NAME}...")
               docker_args = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
@@ -169,35 +195,47 @@ jobs:
                   "-v", f"/:{HOST_MOUNT_PATH}",
                   IMAGE_NAME,
               ]
-              run_cmd(docker_args, use_sudo=True)
+              run_cmd(docker_args, use_sudo=True, capture_output=True)
 
-              log(f"Waiting for Webtop HTTP service on 127.0.0.1:{WEBTOP_HTTP_PORT}...")
-              url = f"http://127.0.0.1:{WEBTOP_HTTP_PORT}/"
-              deadline = time.monotonic() + 120
+              log("Waiting for XFCE OS and Webtop backend to boot 100%...")
+              local_url = f"http://127.0.0.1:{WEBTOP_HTTP_PORT}/"
+              headers = basic_auth_header("root", password)
+              deadline = time.monotonic() + 180
+              os_booted = False
+              http_ready = False
+
               while time.monotonic() < deadline:
                   if stop_event.is_set():
                       return
-                  try:
-                      req = urllib.request.Request(url, method="GET")
-                      with urllib.request.urlopen(req, timeout=3) as resp:
-                          if resp.status in (200, 401, 403):
-                              log("Webtop web service is up and responding.")
-                              return
-                  except urllib.error.HTTPError as exc:
-                      # HTTP 401 is expected when HTTP Basic Auth (CUSTOM_USER/PASSWORD) is enabled
-                      if exc.code in (401, 403):
-                          log("Webtop web service is up and Basic Auth is active.")
-                          return
-                  except Exception:
-                      pass
+
+                  if not is_container_running():
+                      raise RuntimeError("Webtop container exited unexpectedly during boot.")
+
+                  if not os_booted:
+                      os_booted = is_desktop_os_booted()
+
+                  if os_booted:
+                      try:
+                          req = urllib.request.Request(local_url, headers=headers, method="GET")
+                          with urllib.request.urlopen(req, timeout=4) as resp:
+                              body = resp.read(2048).decode("utf-8", errors="ignore")
+                              if resp.status == 200 and len(body.strip()) > 0:
+                                  http_ready = True
+                                  break
+                      except Exception:
+                          pass
+
                   time.sleep(2)
 
-              raise RuntimeError("Webtop service did not become ready within timeout.")
+              if not (os_booted and http_ready):
+                  raise RuntimeError("Desktop OS or Webtop HTTP service failed to become 100% ready.")
+
+              log("Desktop OS (XFCE) and Webtop UI are 100% booted and serving HTTP 200 locally.")
 
 
           def start_cloudflared() -> str:
               global cloudflared_proc
-              log("Starting Cloudflare Quick Tunnel...")
+              log("[4/5] Creating Cloudflare Tunnel and waiting for edge connection...")
               cloudflared_proc = subprocess.Popen(
                   [
                       "cloudflared",
@@ -215,6 +253,7 @@ jobs:
 
               tunnel_url_holder: list[str] = []
               url_found_event = threading.Event()
+              conn_registered_event = threading.Event()
               pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
               def reader_loop() -> None:
@@ -224,6 +263,8 @@ jobs:
                       if match and not url_found_event.is_set():
                           tunnel_url_holder.append(match.group(0))
                           url_found_event.set()
+                      if "Registered tunnel connection" in line:
+                          conn_registered_event.set()
 
               reader_thread = threading.Thread(target=reader_loop, daemon=True)
               reader_thread.start()
@@ -231,18 +272,71 @@ jobs:
               if not url_found_event.wait(timeout=60):
                   raise RuntimeError("Failed to obtain trycloudflare.com URL within 60 seconds.")
 
+              if not conn_registered_event.wait(timeout=45):
+                  raise RuntimeError("Cloudflared did not register edge connection within 45 seconds.")
+
               return tunnel_url_holder[0]
 
 
-          def is_container_running() -> bool:
-              res = run_cmd(
-                  ["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME],
-                  use_sudo=True,
-                  check=False,
-                  capture_output=True,
-                  timeout=5,
-              )
-              return res.returncode == 0 and res.stdout.strip().lower() == "true"
+          def verify_tunnel_end_to_end(tunnel_url: str, password: str) -> None:
+              log("[5/5] Verifying DNS propagation and end-to-end HTTPS access (please wait)...")
+              hostname = urlparse(tunnel_url).hostname
+              if not hostname:
+                  raise RuntimeError("Invalid tunnel URL.")
+
+              # 1. Verify DNS record exists via Cloudflare DoH (avoids poisoning local DNS cache)
+              doh_url = f"https://1.1.1.1/dns-query?name={hostname}&type=A"
+              dns_deadline = time.monotonic() + 90
+              dns_ready = False
+
+              while time.monotonic() < dns_deadline:
+                  if stop_event.is_set():
+                      return
+                  try:
+                      req = urllib.request.Request(
+                          doh_url,
+                          headers={"Accept": "application/dns-json"},
+                          method="GET",
+                      )
+                      with urllib.request.urlopen(req, timeout=5) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                          if data.get("Status") == 0 and data.get("Answer"):
+                              dns_ready = True
+                              break
+                  except Exception:
+                      pass
+                  time.sleep(3)
+
+              if not dns_ready:
+                  raise RuntimeError("Tunnel DNS did not propagate in time.")
+
+              # Brief buffer before testing full HTTPS path
+              time.sleep(3)
+
+              # 2. Verify end-to-end HTTPS GET returns 200 OK twice consecutively
+              headers = basic_auth_header("root", password)
+              e2e_deadline = time.monotonic() + 120
+              consecutive_ok = 0
+
+              while time.monotonic() < e2e_deadline:
+                  if stop_event.is_set():
+                      return
+                  try:
+                      req = urllib.request.Request(f"{tunnel_url}/", headers=headers, method="GET")
+                      with urllib.request.urlopen(req, timeout=8) as resp:
+                          body = resp.read(2048).decode("utf-8", errors="ignore")
+                          if resp.status == 200 and len(body.strip()) > 0:
+                              consecutive_ok += 1
+                              if consecutive_ok >= 2:
+                                  log("End-to-end tunnel verification succeeded (HTTP 200 OK).")
+                                  return
+                          else:
+                              consecutive_ok = 0
+                  except Exception:
+                      consecutive_ok = 0
+                  time.sleep(4)
+
+              raise RuntimeError("Tunnel URL failed end-to-end HTTPS reachability verification.")
 
 
           def cleanup() -> None:
@@ -254,7 +348,6 @@ jobs:
 
               log("Starting cleanup...")
 
-              # 1. Stop Cloudflare Tunnel
               if cloudflared_proc is not None and cloudflared_proc.poll() is None:
                   log("Stopping Cloudflare Tunnel...")
                   try:
@@ -266,7 +359,6 @@ jobs:
                   except Exception as exc:
                       log(f"Warning stopping cloudflared: {exc}")
 
-              # 2. Stop and remove Docker container
               log(f"Stopping and removing container {CONTAINER_NAME}...")
               try:
                   run_cmd(
@@ -279,7 +371,6 @@ jobs:
               except Exception as exc:
                   log(f"Warning removing container: {exc}")
 
-              # 3. Prune temporary Docker resources/images/volumes
               log("Cleaning up Docker images, volumes, and temporary resources...")
               try:
                   run_cmd(
@@ -292,7 +383,6 @@ jobs:
               except Exception as exc:
                   log(f"Warning pruning Docker resources: {exc}")
 
-              # 4. Remove temporary local files
               for tmp_file in (TEMP_DEB_PATH, SCRIPT_PATH):
                   try:
                       if tmp_file.exists():
@@ -315,22 +405,31 @@ jobs:
                       return 0
 
                   password = generate_password(20)
-                  start_webtop(password)
+                  start_webtop_and_wait_ready(password)
 
                   if stop_event.is_set():
                       return 0
 
                   tunnel_url = start_cloudflared()
 
-                  print("\n" + "=" * 64, flush=True)
-                  print("  WEBTOP REMOTE DESKTOP SESSION IS READY", flush=True)
-                  print("=" * 64, flush=True)
+                  if stop_event.is_set():
+                      return 0
+
+                  verify_tunnel_end_to_end(tunnel_url, password)
+
+                  if stop_event.is_set():
+                      return 0
+
+                  # Credentials and Tunnel URL are printed ONLY after 100% OS + Tunnel readiness
+                  print("\n" + "=" * 68, flush=True)
+                  print("  WEBTOP DESKTOP OS IS 100% READY & VERIFIED END-TO-END", flush=True)
+                  print("=" * 68, flush=True)
                   print(f"  Tunnel URL   : {tunnel_url}", flush=True)
                   print("  Username     : root", flush=True)
                   print(f"  Password     : {password}", flush=True)
                   print(f"  Host FS Path : {HOST_MOUNT_PATH}", flush=True)
                   print(f"  Duration     : {SESSION_DURATION} seconds (3 hours)", flush=True)
-                  print("=" * 64 + "\n", flush=True)
+                  print("=" * 68 + "\n", flush=True)
 
                   start_time = time.monotonic()
                   while not stop_event.is_set():

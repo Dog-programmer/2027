@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 188
 
     steps:
-      - name: ⚙️ اجرای هسته مرکزی مدیریت و ایزوله‌سازی (Python)
+      - name: ⚙️ اجرای هسته مرکزی مدیریت، فضای ذخیره‌سازی و ایزوله‌سازی (Python)
         shell: bash
         run: |
           cat <<'EOF' > /tmp/manage_webtop.py
@@ -48,12 +48,15 @@ jobs:
           HOST_MOUNT_PATH = "/mnt/host_root"
           TEMP_DEB_PATH = Path("/tmp/cloudflared.deb")
           SCRIPT_PATH = Path("/tmp/manage_webtop.py")
+          DISK_MOUNT_DIR = Path("/tmp/webtop_disk_mnt")
 
           stop_event = threading.Event()
           reveal_tunnel_url_event = threading.Event()
           cleanup_lock = threading.Lock()
           cleaned_up = False
           active_image_name = FALLBACK_WEBTOP_IMAGE
+          allocated_disk_gb = 0
+          allocated_disk_img: Path | None = None
           cloudflared_proc = None
           docker_logs_proc = None
 
@@ -113,7 +116,6 @@ jobs:
                   ("هسته و معماری", ["uname", "-a"]),
                   ("نسخه سیستم‌عامل", ["bash", "-c", "grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release"]),
                   ("حافظه رم", ["free", "-h"]),
-                  ("فضای دیسک", ["df", "-h", "/"]),
                   ("تعداد هسته پردازنده", ["nproc"]),
               ]
               for label, cmd in cmds:
@@ -231,6 +233,91 @@ jobs:
               raise RuntimeError("دانلود ایمیج Ubuntu XFCE با شکست مواجه شد.")
 
 
+          def inspect_and_allocate_storage() -> tuple[int, Path]:
+              """Inspect all runner disks/filesystems and allocate 50GB (>50GB free) or 10GB (<=50GB free)."""
+              global allocated_disk_gb, allocated_disk_img
+
+              log("💾", "فضای ذخیره‌سازی", "══════════ بررسی کل هارد و پارتیشن‌های GitHub Actions ══════════")
+              for title, cmd in (
+                  ("لیست دیسک‌ها (lsblk)", ["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,FSAVAIL,MOUNTPOINT"]),
+                  ("جدول فضا (df -h)", ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"]),
+              ):
+                  res = run_cmd(cmd, check=False, capture_output=True)
+                  log("💾", "فضای ذخیره‌سازی", f"--- {title} ---")
+                  for line in res.stdout.splitlines():
+                      if line.strip():
+                          log("💾", "فضای ذخیره‌سازی", line)
+
+              # Parse real block filesystems in bytes
+              df_res = run_cmd(
+                  ["df", "-B1", "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay"],
+                  check=True,
+                  capture_output=True,
+              )
+
+              best_mount = "/"
+              best_avail_bytes = 0
+              seen_devs: set[str] = set()
+              excluded_prefixes = ("/boot", "/snap", "/sys", "/proc", "/dev", "/run")
+
+              for line in df_res.stdout.splitlines()[1:]:
+                  parts = line.split()
+                  if len(parts) < 6:
+                      continue
+                  dev, _total, _used, avail_str, _pct, mountpoint = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+                  if any(mountpoint == p or mountpoint.startswith(p + "/") for p in excluded_prefixes):
+                      continue
+                  if dev in seen_devs:
+                      continue
+                  seen_devs.add(dev)
+                  try:
+                      avail_bytes = int(avail_str)
+                  except ValueError:
+                      continue
+
+                  # Verify writable with sudo/root
+                  probe_dir = Path("/var/tmp") if mountpoint == "/" else Path(mountpoint)
+                  if not probe_dir.exists():
+                      continue
+                  test_res = run_cmd(["test", "-w", str(probe_dir)], use_sudo=True, check=False)
+                  if test_res.returncode == 0 and avail_bytes > best_avail_bytes:
+                      best_avail_bytes = avail_bytes
+                      best_mount = mountpoint
+
+              avail_gb = best_avail_bytes / (1024 ** 3)
+              if avail_gb > 50.0:
+                  allocated_disk_gb = 50
+                  log("💽", "تخصیص هارد", f"بیشترین فضای آزاد یافت‌شده روی «{best_mount}» برابر {avail_gb:.2f} GiB (بالاتر از ۵۰ گیگ) است -> تخصیص ۵۰ گیگابایت فضا!")
+              else:
+                  allocated_disk_gb = 10
+                  log("💽", "تخصیص هارد", f"بیشترین فضای آزاد یافت‌شده روی «{best_mount}» برابر {avail_gb:.2f} GiB (کمتر از ۵۰ گیگ) است -> تخصیص ۱۰ گیگابایت فضا!")
+
+              base_dir = Path("/var/tmp") if best_mount == "/" else Path(best_mount)
+              allocated_disk_img = base_dir / "webtop_allocated_disk.img"
+
+              # Clean any previous mount/image if present
+              run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
+              if allocated_disk_img.exists():
+                  run_cmd(["rm", "-f", str(allocated_disk_img)], use_sudo=True, check=False)
+
+              log("⚙️", "تخصیص هارد", f"در حال ساخت و فرمت دیسک مجازی {allocated_disk_gb}GB (ext4) در {allocated_disk_img}...")
+              run_cmd(["truncate", "-s", f"{allocated_disk_gb}G", str(allocated_disk_img)], use_sudo=True)
+              run_cmd(["mkfs.ext4", "-F", "-q", "-L", "webtop_data", str(allocated_disk_img)], use_sudo=True)
+              run_cmd(["mkdir", "-p", str(DISK_MOUNT_DIR)], use_sudo=True)
+              run_cmd(["mount", "-o", "loop", str(allocated_disk_img), str(DISK_MOUNT_DIR)], use_sudo=True)
+
+              config_dir = DISK_MOUNT_DIR / "config"
+              run_cmd(["mkdir", "-p", str(config_dir)], use_sudo=True)
+              run_cmd(["chown", "-R", "1000:1000", str(config_dir)], use_sudo=True)
+
+              df_allocated = run_cmd(["df", "-h", str(DISK_MOUNT_DIR)], check=False, capture_output=True)
+              for line in df_allocated.stdout.splitlines():
+                  if line.strip():
+                      log("✅", "تخصیص هارد", line)
+
+              return allocated_disk_gb, config_dir
+
+
           def generate_password(length: int = 20) -> str:
               alphabet = string.ascii_lowercase
               return "".join(secrets.choice(alphabet) for _ in range(length))
@@ -300,9 +387,10 @@ jobs:
 
 
           def log_container_os_diagnostics() -> None:
-              log("🔍", "سیستم‌عامل کانتینر", "══════════ وضعیت سیستم‌عامل و پورت‌های داخل کانتینر ══════════")
+              log("🔍", "سیستم‌عامل کانتینر", "══════════ وضعیت سیستم‌عامل، هارد و پورت‌های داخل کانتینر ══════════")
               diag_script = (
                   "echo '--- سیستم‌عامل ---'; cat /etc/os-release | head -n 4; "
+                  "echo '--- فضای /config داخل کانتینر ---'; df -h /config; "
                   "echo '--- فرآیندهای دسکتاپ و استریم ---'; ps -eo pid,user,stat,comm | grep -E 'xfce|xfwm|xfdesktop|selkies|nginx|Xorg|Xvfb|dbus|pulse' | head -n 35; "
                   "echo '--- پورت‌های فعال ---'; ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || true"
               )
@@ -368,6 +456,10 @@ jobs:
               if stop_event.is_set():
                   return
 
+              alloc_gb, config_mount_path = inspect_and_allocate_storage()
+              if stop_event.is_set():
+                  return
+
               run_cmd(
                   ["docker", "rm", "-f", "-v", CONTAINER_NAME],
                   use_sudo=True,
@@ -376,7 +468,7 @@ jobs:
               )
               create_isolated_docker_network()
 
-              log("🚀", "مرحله ۴ از ۶", f"در حال اجرای کانتینر ایزوله {CONTAINER_NAME} روی پورت HTTPS {WEBTOP_HTTPS_PORT}...")
+              log("🚀", "مرحله ۴ از ۶", f"در حال اجرای کانتینر ایزوله {CONTAINER_NAME} با فضای {alloc_gb}GB روی پورت HTTPS {WEBTOP_HTTPS_PORT}...")
               docker_args = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
@@ -394,6 +486,7 @@ jobs:
                   "-e", "CUSTOM_USER=root",
                   "-e", f"PASSWORD={password}",
                   "-e", "SELKIES_APP_LOGS=true",
+                  "-v", f"{config_mount_path}:/config",
                   "-v", f"/:{HOST_MOUNT_PATH}",
                   active_image_name,
               ]
@@ -624,6 +717,22 @@ jobs:
               except Exception as exc:
                   log("⚠️", "پاک‌سازی", f"هشدار حذف کانتینر: {exc}")
 
+              # Unmount and remove allocated virtual disk
+              if DISK_MOUNT_DIR.exists():
+                  run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True, timeout=4)
+                  run_cmd(["rmdir", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
+
+              if allocated_disk_img is not None:
+                  try:
+                      loop_res = run_cmd(["losetup", "-j", str(allocated_disk_img)], use_sudo=True, check=False, capture_output=True, timeout=3)
+                      for line in loop_res.stdout.splitlines():
+                          loop_dev = line.split(":", 1)[0].strip()
+                          if loop_dev:
+                              run_cmd(["losetup", "-d", loop_dev], use_sudo=True, check=False, capture_output=True)
+                      run_cmd(["rm", "-f", str(allocated_disk_img)], use_sudo=True, check=False, capture_output=True)
+                  except Exception:
+                      pass
+
               log("🗑️", "پاک‌سازی", "در حال حذف ایمیج، شبکه ایزوله و منابع موقت Docker...")
               for prune_cmd in (
                   ["docker", "network", "rm", DOCKER_NET_NAME],
@@ -684,6 +793,7 @@ jobs:
                   print(f"  🌐 آدرس ورود (HTTPS 3001) : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
                   print(f"  🔐 رمز عبور               : {password}", flush=True)
+                  print(f"  💾 فضای دیسک اختصاصی     : {allocated_disk_gb} GB (متصل به /config)", flush=True)
                   print(f"  📁 مسیر فایل‌های میزبان   : {HOST_MOUNT_PATH}", flush=True)
                   print(f"  🐳 نسخه ایمیج اجراشده     : {active_image_name}", flush=True)
                   print(f"  ⏳ مدت اعتبار نشست        : {SESSION_DURATION} ثانیه (۳ ساعت)", flush=True)
@@ -699,7 +809,7 @@ jobs:
                           log("⏰", "زمان‌بندی", "مدت زمان ۳ ساعت به پایان رسید؛ شروع عملیات پاک‌سازی...")
                           break
 
-                      if (now - last_report) >= 900:  # گزارش هر ۱۵ دقیقه
+                      if (now - last_report) >= 900:
                           mins_left = int(remaining // 60)
                           log("⏳", "وضعیت نشست", f"نشست فعال است | زمان باقی‌مانده: حدود {mins_left} دقیقه")
                           last_report = now

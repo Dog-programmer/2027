@@ -178,14 +178,35 @@ jobs:
               return res.returncode == 0 and res.stdout.strip().lower() == "true"
 
 
-          def is_desktop_os_booted() -> bool:
-              check_cmd = [
-                  "docker", "exec", CONTAINER_NAME,
-                  "sh", "-c",
-                  "pgrep -f xfce4-session >/dev/null && (pgrep -f xfce4-panel >/dev/null || pgrep -f xfwm4 >/dev/null)",
-              ]
-              res = run_cmd(check_cmd, use_sudo=True, check=False, capture_output=True, timeout=5)
-              return res.returncode == 0
+          def get_live_desktop_procs() -> dict[str, list[str]]:
+              """Return live (non-zombie) XFCE desktop processes inside the container."""
+              res = run_cmd(
+                  ["docker", "exec", CONTAINER_NAME, "ps", "-eo", "pid=,stat=,comm="],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=5,
+              )
+              found: dict[str, list[str]] = {}
+              if res.returncode != 0:
+                  return found
+              targets = {"xfce4-session", "xfce4-panel", "xfwm4", "xfdesktop", "xfsettingsd"}
+              for line in res.stdout.splitlines():
+                  parts = line.split(None, 2)
+                  if len(parts) < 3:
+                      continue
+                  pid, stat, comm = parts[0], parts[1], parts[2].strip()
+                  if stat.startswith("Z"):
+                      continue
+                  if comm in targets:
+                      found.setdefault(comm, []).append(f"{pid}({stat})")
+              return found
+
+
+          def is_desktop_gui_alive(procs: dict[str, list[str]]) -> bool:
+              has_wm = "xfwm4" in procs or "xfce4-session" in procs
+              has_shell = "xfce4-panel" in procs or "xfdesktop" in procs
+              return has_wm and has_shell
 
 
           def start_docker_log_streamer() -> None:
@@ -214,7 +235,7 @@ jobs:
               log("CONTAINER-OS", "=== Container Guest OS & Processes Diagnostics ===")
               diag_script = (
                   "echo '--- OS ---'; cat /etc/os-release | head -n 4; "
-                  "echo '--- DESKTOP/STREAM PROCS ---'; ps -eo pid,user,stat,comm | grep -E 'xfce|selkies|nginx|Xorg|wayland|dbus|pulse' | head -n 25; "
+                  "echo '--- DESKTOP/STREAM PROCS ---'; ps -eo pid,user,stat,comm | grep -E 'xfce|xfwm|xfdesktop|selkies|nginx|Xorg|Xvfb|dbus|pulse' | head -n 35; "
                   "echo '--- LISTENING PORTS ---'; ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || true"
               )
               res = run_cmd(
@@ -227,6 +248,55 @@ jobs:
               for line in (res.stdout + "\n" + res.stderr).splitlines():
                   if line.strip():
                       log("CONTAINER-OS", line)
+
+
+          def diagnose_and_recover_xfce() -> None:
+              log("CONTAINER-OS", "Inspecting /defaults/startwm.sh and diagnosing XFCE failure...")
+              diag = run_cmd(
+                  [
+                      "docker", "exec", "-u", "abc", CONTAINER_NAME, "sh", "-c",
+                      "echo '--- /defaults/startwm.sh ---'; cat /defaults/startwm.sh 2>&1; "
+                      "echo '--- X11/DBUS ENV ---'; ls -la /config/.XDG /tmp/.X11-unix 2>&1; "
+                      "echo '--- TEST xfce4-session STDERR ---'; "
+                      "DISPLAY=:1 DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus "
+                      "XDG_RUNTIME_DIR=/config/.XDG HOME=/config "
+                      "timeout 4 /usr/bin/xfce4-session >/tmp/xfce_err.log 2>&1 || true; "
+                      "cat /tmp/xfce_err.log 2>&1",
+                  ],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=15,
+              )
+              for line in (diag.stdout + "\n" + diag.stderr).splitlines():
+                  if line.strip():
+                      log("CONTAINER-OS", line)
+
+              log("CONTAINER-OS", "Launching XFCE desktop components directly on DISPLAY=:1 (fallback recovery)...")
+              launch_cmd = (
+                  "export DISPLAY=:1; "
+                  "export HOME=/config; "
+                  "export XDG_RUNTIME_DIR=/config/.XDG; "
+                  "export XDG_CONFIG_HOME=/config/.config; "
+                  "export DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus; "
+                  "mkdir -p /config/.config /config/.cache; "
+                  "nohup xfwm4 --display=:1 >/tmp/xfwm4.log 2>&1 & "
+                  "nohup xfsettingsd --display=:1 >/tmp/xfsettingsd.log 2>&1 & "
+                  "nohup xfce4-panel >/tmp/xfce4-panel.log 2>&1 & "
+                  "nohup xfdesktop >/tmp/xfdesktop.log 2>&1 & "
+                  "sleep 3; "
+                  "cat /tmp/xfwm4.log /tmp/xfsettingsd.log /tmp/xfce4-panel.log /tmp/xfdesktop.log 2>&1 | head -n 40"
+              )
+              rec = run_cmd(
+                  ["docker", "exec", "-u", "abc", CONTAINER_NAME, "bash", "-c", launch_cmd],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=15,
+              )
+              for line in (rec.stdout + "\n" + rec.stderr).splitlines():
+                  if line.strip():
+                      log("CONTAINER-OS", f"[RECOVERY] {line}")
 
 
           def pull_image_with_retry(image: str, max_attempts: int = 5) -> None:
@@ -257,12 +327,13 @@ jobs:
                   capture_output=True,
               )
 
-              log("ACTIONS", f"Starting container {CONTAINER_NAME} with HTTPS (3001) and HTTP (3000)...")
+              log("ACTIONS", f"Starting container {CONTAINER_NAME} with HTTPS (3001), HTTP (3000), seccomp & apparmor unconfined...")
               docker_args = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
                   "--shm-size=1gb",
                   "--security-opt", "seccomp=unconfined",
+                  "--security-opt", "apparmor=unconfined",
                   "--network", "bridge",
                   "--dns", "1.1.1.1",
                   "--dns", "8.8.8.8",
@@ -281,14 +352,18 @@ jobs:
 
               start_docker_log_streamer()
 
-              log("ACTIONS", f"Waiting for XFCE OS and Webtop HTTPS port {WEBTOP_HTTPS_PORT} to be 100% ready...")
+              log("ACTIONS", f"Waiting for XFCE GUI OS (stable >= 8s) and Webtop HTTPS port {WEBTOP_HTTPS_PORT}...")
               local_https_url = f"https://127.0.0.1:{WEBTOP_HTTPS_PORT}/"
               local_health_url = f"https://127.0.0.1:{WEBTOP_HTTPS_PORT}/api/health"
               headers = basic_auth_header("root", password)
               insecure_ssl = ssl._create_unverified_context()
 
+              # Give s6-init + Xvfb + Selkies initial seconds to start
+              time.sleep(8)
+
               deadline = time.monotonic() + 180
-              os_booted = False
+              stable_gui_checks = 0
+              recovery_attempted = False
               https_ready = False
 
               while time.monotonic() < deadline:
@@ -298,12 +373,21 @@ jobs:
                   if not is_container_running():
                       raise RuntimeError("Webtop container exited unexpectedly during boot.")
 
-                  if not os_booted:
-                      os_booted = is_desktop_os_booted()
-                      if os_booted:
-                          log("CONTAINER-OS", "XFCE desktop session and panel processes detected!")
+                  procs = get_live_desktop_procs()
+                  if is_desktop_gui_alive(procs):
+                      stable_gui_checks += 1
+                      log("CONTAINER-OS", f"Live XFCE GUI check {stable_gui_checks}/4 passed: {procs}")
+                  else:
+                      if stable_gui_checks > 0:
+                          log("CONTAINER-OS", f"XFCE GUI processes disappeared ({procs}). Resetting stability counter.")
+                      stable_gui_checks = 0
 
-                  if os_booted:
+                      # If after 25s GUI still isn't running, diagnose and recover XFCE directly
+                      if not recovery_attempted and (time.monotonic() > (deadline - 155)):
+                          recovery_attempted = True
+                          diagnose_and_recover_xfce()
+
+                  if stable_gui_checks >= 4:
                       try:
                           health_ok = True
                           try:
@@ -330,11 +414,12 @@ jobs:
 
                   time.sleep(2)
 
-              if not (os_booted and https_ready):
-                  raise RuntimeError(f"Desktop OS or Webtop HTTPS ({WEBTOP_HTTPS_PORT}) failed to become 100% ready.")
+              if not (stable_gui_checks >= 4 and https_ready):
+                  log_container_os_diagnostics()
+                  raise RuntimeError(f"XFCE Desktop GUI or Webtop HTTPS ({WEBTOP_HTTPS_PORT}) failed stability check.")
 
               log_container_os_diagnostics()
-              log("ACTIONS", f"Desktop OS (XFCE) and Webtop HTTPS ({WEBTOP_HTTPS_PORT}) are 100% ready!")
+              log("ACTIONS", f"Desktop OS (XFCE) is stably running and Webtop HTTPS ({WEBTOP_HTTPS_PORT}) is 100% ready!")
 
 
           def start_cloudflared() -> str:

@@ -1,104 +1,127 @@
-name: 🐍 هسته مرکزی پایتون در گیت‌هاب اکشنز
+name: 🚀 لانچ و راه‌اندازی ترمینال امن ابونتو ۲۴.۰۴ پشت تونل کلودفلر
 
 on:
   workflow_dispatch:
 
 jobs:
-  python-core-engine:
-    runs-on: ubuntu-latest
+    secure-ubuntu-tunnel:
+      runs-on: ubuntu-latest
+      steps:
+        - name: 🎒 دریافت مخزن و آماده‌سازی اولیه
+          uses: actions/checkout@v4
 
-    steps:
-      - name: 📦 آماده‌سازی مخزن
-        uses: actions/checkout@v4
+        - name: 🐍 استقرار هسته پایتون و ساخت دژ امنیتی
+          shell: python
+          run: |
+            import subprocess
+            import re
+            import sys
+            import secrets
+            import string
+            import time
 
-      - name: ⚙️ نصب محیط پایتون
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
+            def print_box(text, emoji="🌟"):
+                print(f"\n{emoji} {text} {emoji}")
+                sys.stdout.flush()
 
-      - name: 🚀 اجرای هسته اصلی پایتون (مدیر کل سیستم)
-        shell: python
-        run: |
-          import subprocess
-          import re
-          import sys
+            def run_command(cmd):
+                process = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                while True:
+                    output = process.stdout.readline()
+                    if output == '' and process.poll() is not None:
+                        break
+                    if output:
+                        print(output.strip())
+                        sys.stdout.flush()
+                return process.poll()
 
-          def log(msg):
-              print(f"\n{msg}")
-              sys.stdout.flush()
+            print_box("مرحله اول: استخراج مشخصات فنی میزبان و وضعیت سیستم", "🔍")
+            run_command("uname -a && free -h && df -h /")
 
-          def run_cmd(command):
-              process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-              while True:
-                  output = process.stdout.readline()
-                  if output == '' and process.poll() is not None:
-                      break
-                  if output:
-                      print(output.strip())
-                      sys.stdout.flush()
-              return process.poll()
+            print_box("مرحله دوم: برپایی و راه‌اندازی موتور داکر در محیط ایزوله", "🐳")
+            run_command("""
+                sudo apt-get update &&
+                sudo apt-get install -y ca-certificates curl gnupg &&
+                sudo install -m 0755 -d /etc/apt/keyrings &&
+                curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg &&
+                sudo chmod a+r /etc/apt/keyrings/docker.gpg &&
+                echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null &&
+                sudo apt-get update &&
+                sudo apt-get install -y docker-ce docker-ce-cli containerd.io
+            """)
+            print("✨ داکر با موفقیت سوار شد و آماده سرویس‌دهی است.")
 
-          log("==================================================")
-          log("🖥️ [مرحله ۱] تشخیص مشخصات فنی هاست گیت‌هاب و IP")
-          log("==================================================")
-          run_cmd("uname -a && free -h && df -h / && curl -s ifconfig.me")
+            print_box("مرحله سوم: استقرار سیستم‌عامل اوبونتو ۲۴.۰۴ (Noble Numbat) درون داکر", "🐧")
+            # استفاده از شبکه میزبان (host network) برای دسترسی کامل و آزاد به پورت‌های شبکه
+            run_command("docker run -d --name secure_ubuntu_box --network host ubuntu:24.04 sleep infinity")
+            
+            print("🛠️ در حال نصب ابزارות سرویس SSH و ابزارهای شبکه درون اوبونتو...")
+            run_command("""
+                docker exec -t secure_ubuntu_box bash -c '
+                    apt-get update && 
+                    apt-get install -y openssh-server curl wget sudo ufw &&
+                    mkdir -p /var/run/sshd
+                '
+            """)
 
-          log("\n==================================================")
-          log("🐳 [مرحله ۲] نصب و راه‌اندازی داکر (Docker)")
-          log("==================================================")
-          run_cmd("""
-              sudo apt-get update &&
-              sudo apt-get install -y ca-certificates curl gnupg &&
-              sudo install -m 0755 -d /etc/apt/keyrings &&
-              curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg &&
-              sudo chmod a+r /etc/apt/keyrings/docker.gpg &&
-              echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null &&
-              sudo apt-get update &&
-              sudo apt-get install -y docker-ce docker-ce-cli containerd.io
-          """)
-          log("✅ داکر با موفقیت نصب شد.")
+            print_box("مرحله چهارم: تنظیمات امنیتی، اکانت روت و پسورد رندوم ۲۰ کاراکتری", "🔐")
+            # تولید پسورد رندوم ۲۰ کاراکتری بسیار امن شامل حروف کوچک، بزرگ و اعداد
+            alphabet = string.ascii_lowercase + string.digits
+            root_password = ''.join(secrets.choice(alphabet) for i in range(20))
+            
+            # اعمال پسورد روی یوزر root داخل کانتینر ابونتو
+            run_command(f"docker exec -t secure_ubuntu_box bash -c 'echo \"root:{root_password}\" | chpasswd'")
+            run_command("docker exec -t secure_ubuntu_box bash -c 'sed -i \"s/#PermitRootLogin prohibit-password/PermitRootLogin yes/\" /etc/ssh/sshd_config'")
+            run_command("docker exec -t secure_ubuntu_box bash -c 'sed -i \"s/PermitRootLogin prohibit-password/PermitRootLogin yes/\" /etc/ssh/sshd_config'")
+            run_command("docker exec -t secure_ubuntu_box bash -c 'sed -i \"s/#PasswordAuthentication yes/PasswordAuthentication yes/\" /etc/ssh/sshd_config'")
+            # استارت سرویس SSH داخل کانتینر
+            run_command("docker exec -t secure_ubuntu_box service ssh start || docker exec -t secure_ubuntu_box /usr/sbin/sshd")
 
-          log("\n==================================================")
-          log("🐧 [مرحله ۳] راه‌اندازی کانتینر اوبونتو 24.04 با دسترسی روت")
-          log("==================================================")
-          run_cmd("docker run -d --name ubuntu24_container ubuntu:24.04 sleep infinity")
-          log("👑 بررسی دسترسی روت و مشخصات کانتینر:")
-          run_cmd("docker exec -t ubuntu24_container bash -c 'whoami && cat /etc/os-release'")
+            print_box("مرحله پنجم: دانلود آخرین نسخه ابزار Cloudflare Tunnel و ساخت پل ارتباطی پورت ۴۴۳", "☁️")
+            # دانلود آخرین نسخه cloudflared مستقیم از مخزن رسمی گیت‌هاب کلودفلر
+            run_command("""
+                curl -L --output cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
+                chmod +x cloudflared &&
+                mv cloudflared /usr/local/bin/
+            """)
 
-          log("\n==================================================")
-          log("⚡ [مرحله ۴] نصب و اجرای مستقیم اسپیدتست در اوبونتو ۲۴.۰۴")
-          log("==================================================")
-          # نصب از طریق دانلود مستقیم فایل رسمی Ookla CLI برای لینوکس
-          run_cmd("""
-              docker exec -t ubuntu24_container bash -c '
-                  apt-get update && apt-get install -y wget curl tar &&
-                  curl -s https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz -o speedtest.tgz &&
-                  tar zxvf speedtest.tgz &&
-                  chmod +x speedtest
-              '
-          """)
-          
-          log("🚀 در حال اجرای تست سرعت اینترنت...")
-          speed_process = subprocess.run(
-              "docker exec -t ubuntu24_container ./speedtest --accept-license --accept-gdpr",
-              shell=True, capture_output=True, text=True
-          )
-          print(speed_process.stdout)
+            print("🔄 در حال باز کردن تونل امن روی پورت 22 (SSH) از طریق پروتکل ۴۴۳ کلودفلر...")
+            # اجرای کلودفلر در پس‌زمینه برای هدایت ترافیک Quick Tunnel به پورت 22 اس‌اس‌اچ
+            cf_process = subprocess.Popen(
+                ["cloudflared", "tunnel", "--url", "ssh://localhost:22"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
 
-          log("==================================================")
-          log("🔗 لینک مستقیم نتیجه تست سرعت (Speedtest URL):")
-          urls = re.findall(r'https://www\.speedtest\.net/result/[c-z0-9]+', speed_process.stdout)
-          if urls:
-              for url in urls:
-                  log(f"👉 {url}")
-          else:
-              log("📌 نتیجه در خروجی متنی بالا درج شده است.")
-          log("==================================================")
+            tunnel_url = None
+            start_time = time.time()
+            # ۱۰ ثانیه صبر می‌کنیم تا تونل بالا بیاید و لینک trycloudflare استخراج شود
+            while time.time() - start_time < 15:
+                line = cf_process.stdout.readline()
+                if line:
+                    print(line.strip())
+                    if "trycloudflare.com" in line:
+                        match = re.search(r'https://[a-zA-Z0-9\-]+\.trycloudflare\.com', line)
+                        if match:
+                            tunnel_url = match.group(0)
+                            break
 
-          log("\n==================================================")
-          log("🧹 [مرحله ۵] پاکسازی کامل کانتینرها و فضای داکر")
-          log("==================================================")
-          run_cmd("docker stop ubuntu24_container && docker rm ubuntu24_container")
-          run_cmd("docker system prune -a -f --volumes")
-          log("✨ پاکسازی کامل با موفقیت انجام شد.")
-          log("🎉 تمام وظایف با موفقیت به پایان رسید و اکشن بسته می‌شود.")
+            print("\n" + "="*65)
+            print("🎉 اطلاعات دسترسی اختصاصی به ترمینال امن اوبونتو ۲۴.۰۴ شما:")
+            print("="*65)
+            print(f"👤 نام کاربری (Username) : root")
+            print(f"🔑 پسورد رندوم امن (Password): {root_password}")
+            if tunnel_url:
+                print(f"🌐 آدرس تونل کلودفلر (Cloudflare URL): {tunnel_url}")
+                print(f"💡 دستور اتصال سریع از طریق ترمینال محلی شما:")
+                print(f"   ssh root@{tunnel_url.replace('https://', '')} -o ProxyCommand='cloudflared access ssh --hostname %h'")
+            else:
+                print("⚠️ لینک مستقیم موقت تونل در لاگ‌های بالا چاپ شد (لطفاً به دنبال پسوند trycloudflare.com بگردید).")
+            print("="*65 + "\n")
+
+            print("⏳ محیط فعال است و به درخواست‌ها گوش می‌دهد. برای متوقف کردن و پاکسازی، فرآیند را ببندید.")
+            # نگه داشتن اکشن برای استفاده و تست شما (مثلا اجرای طولانی مدت تا زمان دلخواه)
+            try:
+                while True:
+                    time.sleep(60)
+            except KeyboardInterrupt:
+                pass

@@ -66,20 +66,21 @@ jobs:
           run_cmd("docker exec -t ubuntu24_container bash -c 'whoami && cat /etc/os-release'")
 
           log("\n==================================================")
-          log("⚡ [مرحله ۴] نصب و اجرای اسپیدتست در اوبونتو ۲۴.۰۴")
+          log("⚡ [مرحله ۴] نصب و اجرای مستقیم اسپیدتست در اوبونتو ۲۴.۰۴")
           log("==================================================")
+          # نصب از طریق دانلود مستقیم فایل رسمی Ookla CLI برای لینوکس
           run_cmd("""
               docker exec -t ubuntu24_container bash -c '
-                  apt-get update && 
-                  apt-get install -y curl wget gnupg && 
-                  curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash && 
-                  apt-get install -y speedtest
+                  apt-get update && apt-get install -y wget curl tar &&
+                  curl -s https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz -o speedtest.tgz &&
+                  tar zxvf speedtest.tgz &&
+                  chmod +x speedtest
               '
           """)
           
           log("🚀 در حال اجرای تست سرعت اینترنت...")
           speed_process = subprocess.run(
-              "docker exec -t ubuntu24_container speedtest --accept-license --accept-gdpr",
+              "docker exec -t ubuntu24_container ./speedtest --accept-license --accept-gdpr",
               shell=True, capture_output=True, text=True
           )
           print(speed_process.stdout)

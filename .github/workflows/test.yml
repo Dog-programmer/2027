@@ -76,8 +76,6 @@ jobs:
           run_cmd("docker exec -t smart_ubuntu_box bash /setup.sh")
 
           log("ساخت پنل تحت وب لحظه‌ای و مدیریت مسیر /ssh", "🌐")
-          
-          # ساخت اسکریپت وب‌سرور پایتون به صورت امن بدون تداخل با آکولادها
           web_dashboard_code = '''
           import http.server
           import socketserver
@@ -136,7 +134,6 @@ jobs:
               httpd.serve_forever()
           '''
 
-          # جایگزینی پسورد رندوم واقعی درون کد وب‌سرور
           web_dashboard_code = web_dashboard_code.replace("ROOT_PASSWORD_PLACEHOLDER", root_password)
 
           with open("dashboard.py", "w") as f:
@@ -145,21 +142,23 @@ jobs:
           run_cmd("docker cp dashboard.py smart_ubuntu_box:/dashboard.py")
           run_cmd("docker exec -d smart_ubuntu_box python3 /dashboard.py")
 
-          log("دانلود و راه‌اندازی تونل امن کلودفلر روی پورت ۴۴۳", "☁️")
+          log("دانلود و اجرای مستقیم تونل امن کلودفلر داخل کانتینر داکر", "☁️")
+          # دانلود و اجرای کلودفلر مستقیماً داخل کانتینر ابونتو تا به پورت‌های داخلی دسترسی داشته باشد
           run_cmd("""
-              curl -L --output cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
-              chmod +x cloudflared &&
-              mv cloudflared /usr/local/bin/
+              docker exec -t smart_ubuntu_box bash -c '
+                  curl -L --output /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
+                  chmod +x /usr/local/bin/cloudflared
+              '
           """)
 
           cf_process = subprocess.Popen(
-              ["cloudflared", "tunnel", "--url", "http://localhost:8080"],
+              ["docker", "exec", "smart_ubuntu_box", "cloudflared", "tunnel", "--url", "http://localhost:8080"],
               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
           )
 
           tunnel_url = None
           start_time = time.time()
-          while time.time() - start_time < 20:
+          while time.time() - start_time < 25:
               line = cf_process.stdout.readline()
               if line:
                   print(line.strip())

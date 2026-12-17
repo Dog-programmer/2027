@@ -229,12 +229,29 @@ jobs:
                       log("CONTAINER-OS", line)
 
 
+          def pull_image_with_retry(image: str, max_attempts: int = 5) -> None:
+              for attempt in range(1, max_attempts + 1):
+                  if stop_event.is_set():
+                      return
+                  log("ACTIONS", f"[3/5] Pulling image {image} (attempt {attempt}/{max_attempts})...")
+                  res = run_cmd(["docker", "pull", image], use_sudo=True, check=False)
+                  if res.returncode == 0:
+                      log("DOCKER", f"Image {image} pulled successfully.")
+                      return
+                  if attempt < max_attempts and not stop_event.is_set():
+                      wait_sec = attempt * 5
+                      log("DOCKER", f"Registry error during pull. Retrying in {wait_sec}s...")
+                      stop_event.wait(timeout=wait_sec)
+              raise RuntimeError(f"Failed to pull image {image} after {max_attempts} attempts.")
+
+
           def start_webtop_and_wait_ready(password: str) -> None:
-              log("ACTIONS", f"[3/5] Pulling image {IMAGE_NAME}...")
-              run_cmd(["docker", "pull", IMAGE_NAME], use_sudo=True)
+              pull_image_with_retry(IMAGE_NAME)
+              if stop_event.is_set():
+                  return
 
               run_cmd(
-                  ["docker", "rm", "-f", CONTAINER_NAME],
+                  ["docker", "rm", "-f", "-v", CONTAINER_NAME],
                   use_sudo=True,
                   check=False,
                   capture_output=True,
@@ -262,7 +279,6 @@ jobs:
               ]
               run_cmd(docker_args, use_sudo=True)
 
-              # Stream full Docker & OS boot logs live
               start_docker_log_streamer()
 
               log("ACTIONS", f"Waiting for XFCE OS and Webtop HTTPS port {WEBTOP_HTTPS_PORT} to be 100% ready...")
@@ -289,7 +305,6 @@ jobs:
 
                   if os_booted:
                       try:
-                          # Check /api/health if exposed, and main / over HTTPS 3001 with Basic Auth
                           health_ok = True
                           try:
                               with urllib.request.urlopen(
@@ -300,7 +315,6 @@ jobs:
                                   if hresp.status != 200:
                                       health_ok = False
                           except urllib.error.HTTPError as he:
-                              # Ignore 404 if image variant has no /api/health, fail only on 5xx
                               if he.code >= 500:
                                   health_ok = False
 
@@ -359,7 +373,6 @@ jobs:
                           conn_registered_event.set()
 
                       if line.strip():
-                          # Keep the public URL hidden from logs until 100% E2E verification succeeds
                           if not reveal_tunnel_url_event.is_set():
                               sanitized = pattern.sub("https://[VERIFYING-TUNNEL-URL]", line)
                               log("CLOUDFLARED", sanitized)
@@ -470,7 +483,7 @@ jobs:
               log("CLEANUP", f"Stopping and removing container {CONTAINER_NAME}...")
               try:
                   run_cmd(
-                      ["docker", "rm", "-f", CONTAINER_NAME],
+                      ["docker", "rm", "-f", "-v", CONTAINER_NAME],
                       use_sudo=True,
                       check=False,
                       capture_output=True,
@@ -479,17 +492,17 @@ jobs:
               except Exception as exc:
                   log("CLEANUP", f"Warning removing container: {exc}")
 
-              log("CLEANUP", "Pruning Docker images, volumes, networks, and temporary resources...")
-              try:
-                  run_cmd(
-                      ["docker", "system", "prune", "-af", "--volumes"],
-                      use_sudo=True,
-                      check=False,
-                      capture_output=True,
-                      timeout=8,
-                  )
-              except Exception as exc:
-                  log("CLEANUP", f"Warning pruning Docker resources: {exc}")
+              log("CLEANUP", "Removing pulled Webtop image and pruning dangling Docker resources...")
+              for prune_cmd in (
+                  ["docker", "rmi", "-f", IMAGE_NAME],
+                  ["docker", "image", "prune", "-f"],
+                  ["docker", "volume", "prune", "-f"],
+                  ["docker", "network", "prune", "-f"],
+              ):
+                  try:
+                      run_cmd(prune_cmd, use_sudo=True, check=False, capture_output=True, timeout=4)
+                  except Exception:
+                      pass
 
               for tmp_file in (TEMP_DEB_PATH, SCRIPT_PATH):
                   try:
@@ -504,6 +517,7 @@ jobs:
           def main() -> int:
               signal.signal(signal.SIGINT, handle_signal)
               signal.signal(signal.SIGTERM, handle_signal)
+              exit_code = 0
 
               try:
                   log_host_os_info()
@@ -561,10 +575,11 @@ jobs:
 
               except Exception as exc:
                   log("ERROR", f"Execution error: {exc}")
+                  exit_code = 1
               finally:
                   cleanup()
 
-              return 0
+              return 0 if stop_event.is_set() else exit_code
 
 
           if __name__ == "__main__":

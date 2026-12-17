@@ -1,16 +1,16 @@
-name: 🚀 لانچ ترمینال امن و وب‌پنل هوشمند ابونتو ۲۴.۰۴
+name: 🚀 تونل کلودفلر به اوبونتو ۲۴.۰۴ ایزوله داخل داکر
 
 on:
   workflow_dispatch:
 
 jobs:
-  smart-ubuntu-manager:
+  isolated-ubuntu-tunnel:
     runs-on: ubuntu-latest
     steps:
       - name: 🎒 آماده‌سازی مخزن
         uses: actions/checkout@v4
 
-      - name: 🧠 راه‌اندازی هسته مرکزی ربات هوشمند پایتون
+      - name: 🧠 راه‌اندازی هسته مرکزی ربات پایتون
         shell: python
         run: |
           import subprocess
@@ -36,9 +36,9 @@ jobs:
               return process.poll()
 
           log("بررسی مشخصات میزبان و آماده‌سازی سیستم", "🔍")
-          run_cmd("uname -a && free -h")
+          run_command = run_cmd("uname -a && free -h")
 
-          log("نصب و راه‌اندازی موتور داکر در محیط ایزوله", "🐳")
+          log("نصب موتور داکر در لایه بیرونی (میزبان)", "🐳")
           run_cmd("""
               sudo apt-get update &&
               sudo apt-get install -y ca-certificates curl gnupg &&
@@ -50,18 +50,19 @@ jobs:
               sudo apt-get install -y docker-ce docker-ce-cli containerd.io
           """)
 
-          log("استقرار خودکار سیستم‌عامل اوبونتو ۲۴.۰۴ با دسترسی کامل ریشه (Root)", "🐧")
-          run_cmd("docker run -d --name smart_ubuntu_box --network host ubuntu:24.04 sleep infinity")
+          log("استقرار کانتینر ایزوله اوبونتو ۲۴.۰۴ و مپ کردن پورت SSH روی پورت 2222", "🐧")
+          # پورت 2222 هاست به پورت 22 کانتینر ایزوله متصل می‌شود
+          run_cmd("docker run -d --name isolated_ubuntu -p 2222:22 ubuntu:24.04 sleep infinity")
 
-          # تولید پسورد رندوم ۲۰ کاراکتری امن
+          # تولید پسورد رندوم ۲۰ کاراکتری امن برای یوزر روت اوبونتو ایزوله
           alphabet = string.ascii_lowercase + string.digits
           root_password = ''.join(secrets.choice(alphabet) for i in range(20))
 
-          log("پیکربندی خودکار سرویس SSH و ایمن‌سازی محیط", "⚙️")
+          log("نصب و پیکربندی سرویس SSH داخل کانتینر ایزوله اوبونتو", "⚙️")
           setup_script = f"""
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y openssh-server curl wget python3 sudo ufw
+          apt-get install -y openssh-server sudo
           mkdir -p /var/run/sshd
           echo "root:{root_password}" | chpasswd
           sed -i "s/#PermitRootLogin prohibit-password/PermitRootLogin yes/" /etc/ssh/sshd_config
@@ -69,90 +70,23 @@ jobs:
           sed -i "s/#PasswordAuthentication yes/PasswordAuthentication yes/" /etc/ssh/sshd_config
           service ssh start || /usr/sbin/sshd
           """
-          with open("setup.sh", "w") as f:
+          with open("setup_isolated.sh", "w") as f:
               f.write(setup_script)
 
-          run_cmd("docker cp setup.sh smart_ubuntu_box:/setup.sh")
-          run_cmd("docker exec -t smart_ubuntu_box bash /setup.sh")
+          run_cmd("docker cp setup_isolated.sh isolated_ubuntu:/setup_isolated.sh")
+          run_cmd("docker exec -t isolated_ubuntu bash /setup_isolated.sh")
+          # راه‌اندازی سرویس اس‌اس‌اچ داخل کانتینر
+          run_cmd("docker exec -d isolated_ubuntu /usr/sbin/sshd -D")
 
-          log("ساخت پنل تحت وب لحظه‌ای و مدیریت مسیر /ssh", "🌐")
-          web_dashboard_code = '''
-          import http.server
-          import socketserver
-          import time
-
-          PORT = 8080
-          start_time = time.time()
-          DURATION = 7200
-          ROOT_PASS = "ROOT_PASSWORD_PLACEHOLDER"
-
-          class DashboardHandler(http.server.SimpleHTTPRequestHandler):
-              def do_GET(self):
-                  elapsed = int(time.time() - start_time)
-                  remaining = max(0, DURATION - elapsed)
-                  rem_mins = remaining // 60
-                  
-                  if self.path == '/ssh' or self.path == '/ssh/':
-                      self.send_response(200)
-                      self.send_header('Content-type', 'text/html; charset=utf-8')
-                      self.end_headers()
-                      html = f"""
-                      <html>
-                      <head>
-                          <title>محیط مدیریت اوبونتو ۲۴.۰۴</title>
-                          <meta http-equiv=\"refresh\" content=\"5\">
-                          <style>
-                              body {{ font-family: Tahoma, sans-serif; background: #0f172a; color: #f8fafc; text-align: center; padding: 50px; direction: rtl; }}
-                              .card {{ background: #1e293b; padding: 30px; border-radius: 15px; display: inline-block; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }}
-                              h1 {{ color: #38bdf8; }}
-                              .timer {{ font-size: 24px; color: #f43f5e; font-weight: bold; margin: 20px 0; }}
-                              .btn {{ background: #10b981; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; }}
-                          </style>
-                      </head>
-                      <body>
-                          <div class=\"card\">
-                              <h1>🛡️ پنل کنترل سیستم‌عامل اوبونتو ۲۴.۰۴</h1>
-                              <p>سیستم در فضای ایزوله داکر و با دسترسی روت فعال است.</p>
-                              <div class=\"timer\">⏳ زمان باقی‌مانده تا پاکسازی خودکار: {rem_mins} دقیقه</div>
-                              <p>نام کاربری: <b>root</b></p>
-                              <p>رمز عبور: <b>{ROOT_PASS}</b></p>
-                              <hr style=\"border: 0; border-top: 1px solid #334155; margin: 20px 0;\">
-                              <button class=\"btn\">🟢 وضعیت سرویس: آنلاین و پایدار</button>
-                          </div>
-                      </body>
-                      </html>
-                      """
-                      self.wfile.write(html.encode('utf-8'))
-                  else:
-                      self.send_response(200)
-                      self.send_header('Content-type', 'text/html; charset=utf-8')
-                      self.end_headers()
-                      self.wfile.write("<h1>🟢 اوبونتو ۲۴.۰۴ آنلاین است!</h1><p>برای دسترسی به پنل مدیریت و تایمر، به انتهای آدرس عبارت <b>/ssh</b> را اضافه کنید.</p>".encode('utf-8'))
-
-          Handler = DashboardHandler
-          with socketserver.TCPServer(("", PORT), Handler) as httpd:
-              httpd.serve_forever()
-          '''
-
-          web_dashboard_code = web_dashboard_code.replace("ROOT_PASSWORD_PLACEHOLDER", root_password)
-
-          with open("dashboard.py", "w") as f:
-              f.write(web_dashboard_code)
-
-          run_cmd("docker cp dashboard.py smart_ubuntu_box:/dashboard.py")
-          run_cmd("docker exec -d smart_ubuntu_box python3 /dashboard.py")
-
-          log("دانلود و اجرای مستقیم تونل امن کلودفلر داخل کانتینر داکر", "☁️")
-          # دانلود و اجرای کلودفلر مستقیماً داخل کانتینر ابونتو تا به پورت‌های داخلی دسترسی داشته باشد
+          log("نصب ابزار تونل کلودفلر در لایه بیرون (میزبان) و هدایت به پورت 2222", "☁️")
           run_cmd("""
-              docker exec -t smart_ubuntu_box bash -c '
-                  curl -L --output /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
-                  chmod +x /usr/local/bin/cloudflared
-              '
+              curl -L --output /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
+              chmod +x /usr/local/bin/cloudflared
           """)
 
+          # باز کردن تونل مستقیم روی پورت 2222 که به اوبونتو ایزوله داخل داکر متصل است
           cf_process = subprocess.Popen(
-              ["docker", "exec", "smart_ubuntu_box", "cloudflared", "tunnel", "--url", "http://localhost:8080"],
+              ["cloudflared", "tunnel", "--url", "ssh://localhost:2222"],
               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
           )
 
@@ -169,14 +103,15 @@ jobs:
                           break
 
           print("\n" + "="*70)
-          print("🎉 اطلاعات دسترسی اختصاصی به اوبونتو ۲۴.۰۴ (تایمر فعال: ۲ ساعت):")
+          print("🎉 ساختار کامل شد! اوبونتو ۲۴.۰۴ در فضای ایزوله داکر پشت تونل کلودفلر:")
           print("="*70)
-          print(f"👤 نام کاربری SSH : root")
-          print(f"🔑 پسورد رندوم امن  : {root_password}")
+          print(f"👤 نام کاربری اوبونتو : root")
+          print(f"🔑 پسورد رندوم امن    : {root_password}")
           if tunnel_url:
-              print(f"🌐 آدرس ورود اصلی   : {tunnel_url}")
-              print(f"📊 آدرس پنل مدیریت  : {tunnel_url}/ssh")
-              print(f"💡 دستور اتصال SSH : ssh root@{tunnel_url.replace('https://', '')} -o ProxyCommand='cloudflared access ssh --hostname %h'")
+              clean_host = tunnel_url.replace('https://', '')
+              print(f"🌐 آدرس هاست تونل    : {clean_host}")
+              print(f"💡 برای اتصال از طریق ترمینال (در صورت داشتن ابزار cloudflared در سیستم خودتان):")
+              print(f"   ssh root@{clean_host} -o ProxyCommand='cloudflared access ssh --hostname %h'")
           else:
               print("⚠️ لینک تونل در لاگ‌های بالا تولید شد.")
           print("="*70 + "\n")
@@ -190,10 +125,10 @@ jobs:
               elapsed_seconds += 30
               mins_left = (7200 - elapsed_seconds) // 60
               if mins_left % 10 == 0:
-                  print(f"⏰ زمان باقی‌مانده تا پایان تست و پاکسازی خودکار: {mins_left} دقیقه...")
+                  print(f"⏰ زمان باقی‌مانده تا پاکسازی خودکار: {mins_left} دقیقه...")
                   sys.stdout.flush()
 
           log("زمان ۲ ساعت به اتمام رسید. در حال انجام پاکسازی کامل...", "🧹")
-          run_cmd("docker stop smart_ubuntu_box && docker rm smart_ubuntu_box")
+          run_cmd("docker stop isolated_ubuntu && docker rm isolated_ubuntu")
           run_cmd("docker system prune -a -f --volumes")
-          log("✨ پاکسازی کامل با موفقیت انجام شد. تیک سبز صادر گردید!", "🟢")
+          log("✨ پاکسازی کامل با موفقیت انجام شد و اکشن بسته شد!", "🟢")

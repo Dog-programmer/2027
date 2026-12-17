@@ -1,99 +1,62 @@
-name: 🚀 تست پیشرفته سیستم، داکر و اسپیدتست اوبونتو
+name: 🚀 تست کامل سیستم، داکر و اسپیدتست
 
 on:
-  workflow_dispatch: # امکان اجرای دستی از تب Actions
+  workflow_dispatch:
 
 jobs:
-  run-system-test:
-    name: ⚙️ پردازش و تست کامل سیستم
+  run-test:
+    name: ⚙️ اجرای مراحل تست
     runs-on: ubuntu-latest
 
     steps:
-      - name: 📦 دریافت کد مخزن
+      - name: 📦 دریافت کد
         uses: actions/checkout@v4
 
-      - name: 🔍 مرحله اول: تشخیص مشخصات فنی هاست گیت‌هاب و IP
+      - name: 🔍 مشخصات هاست گیت‌هاب و IP
         run: |
           echo "=================================================="
-          echo "🖥️ مشخصات سخت‌افزاری و نرم‌افزاری محیط اجرایی گیت‌هاب:"
+          echo "🖥️ مشخصات سرور اجرایی گیت‌هاب:"
           echo "=================================================="
-          echo "🔹 سیستم عامل:" && uname -a
-          echo "🔹 اطلاعات پردازنده (CPU):" && lscpu | grep 'Model name'
-          echo "🔹 میزان حافظه RAM:" && free -h
-          echo "🔹 فضای هارد دیسک:" && df -h /
-          echo "🔹 IP عمومی و شبکه اینترنت:" && curl -s https://ipinfo.io || curl -s ifconfig.me
+          uname -a
+          lscpu | grep 'Model name' || true
+          free -h
+          df -h /
+          curl -s ifconfig.me && echo ""
           echo "=================================================="
 
-      - name: 🐳 مرحله دوم: نصب و راه‌اندازی داکر (Docker)
+      - name: 🐳 نصب داکر
         run: |
-          echo "🔄 در حال آماده‌سازی و نصب داکر..."
+          echo "🔄 در حال نصب داکر..."
           sudo apt-get update
           sudo apt-get install -y ca-certificates curl gnupg
           sudo install -m 0755 -d /etc/apt/keyrings
           curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
           sudo chmod a+r /etc/apt/keyrings/docker.gpg
-
-          echo \
-            "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-            $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-            sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-          
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
           sudo apt-get update
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io
-          echo "✅ داکر با موفقیت نصب شد و آماده به کار است!"
+          echo "✅ داکر نصب شد."
 
-      - name: 🐧 مرحله سوم: راه‌اندازی کانتینر اوبونتو 24.04 (Noble Numbat) با دسترسی روت
+      - name: 🐧 اجرای اوبونتو 24.04 با دسترسی روت
         run: |
-          echo "🚀 در حال کشش (Pull) و اجرای تصویر اوبونتو 24.04..."
-          # اجرای کانتینر به صورت دیتچ (پس‌زمینه) با دسترسی روت
+          echo "🚀 راه‌اندازی کانتینر اوبونتو 24.04..."
           docker run -d --name ubuntu24_container ubuntu:24.04 sleep infinity
-          
-          echo "🔍 بررسی مشخصات داخلی اوبونتو 24.04 با دسترسی روت (Root):"
-          docker exec -it ubuntu24_container bash -c "
-            echo '--------------------------------------------------'
-            echo '👑 سطح دسترسی فعلی داخل کانتینر:' && whoami
-            echo '🐧 نسخه سیستم عامل اوبونتو داخل کانتینر:' && cat /etc/os-release
-            echo '⚙️ مشخصات کرنل داخل کانتینر:' && uname -r
-            echo '--------------------------------------------------'
-          "
+          echo "👑 بررسی دسترسی روت و مشخصات داخل کانتینر:"
+          docker exec -t ubuntu24_container bash -c "whoami && cat /etc/os-release"
 
-      - name: ⚡ مرحله چهارم: دانلود و اجرای اسپیدتست (Speedtest) در اوبونتو ۲۴.۰۴
+      - name: ⚡ اجرای اسپیدتست در اوبونتو
         run: |
-          echo "📥 در حال نصب ابزار رسمی Speedtest CLI داخل کانتینر اوبونتو..."
+          echo "📥 نصب اسپیدتست در کانتینر..."
+          docker exec -t ubuntu24_container bash -c "apt-get update && apt-get install -y curl wget gnupg && curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash && apt-get install -y speedtest"
           
-          # نصب پکیج‌های ضروری و اسپیدتست داخل کانتینر
-          docker exec -it ubuntu24_container bash -c "
-            apt-get update && apt-get install -y curl wget gnupg
-            
-            # افزودن مخزن Ookla Speedtest
-            curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash
-            apt-get install -y speedtest
-          "
-          
-          echo "🚀 در حال اجرای تست سرعت اینترنت (لطفاً چند لحظه صبر کنید)..."
-          # اجرای اسپیدتست و استخراج لینک نتیجه متنی (URL)
-          docker exec -it ubuntu24_container bash -c "speedtest --accept-license --accept-gdpr" | tee speedtest_output.log
-          
-          # استخراج لینک نتیجه از خروجی
-          echo "=================================================="
-          echo "🔗 لینک مستقیم مشاهده نتیجه تست سرعت:"
-          grep -E "https://www.speedtest.net/result/[c-z0-9]+" speedtest_output.log || echo "لینک نتیجه در خروجی بالا قابل مشاهده است."
-          echo "=================================================="
+          echo "🚀 در حال انجام تست سرعت..."
+          docker exec -t ubuntu24_container speedtest --accept-license --accept-gdpr
 
-      - name: 🧹 مرحله پنجم: پاکسازی کامل سیستم و کانتینرها
-        if: always() # حتی اگر مراحل قبل خطا بدهند، این بخش برای پاکسازی اجرا می‌شود
+      - name: 🧹 پاکسازی کامل
+        if: always()
         run: |
-          echo "🗑️ در حال متوقف کردن و حذف کانتینر اوبونتو..."
+          echo "🗑️ در حال پاکسازی کانتینرها..."
           docker stop ubuntu24_container || true
           docker rm ubuntu24_container || true
-          
-          echo "🧹 پاکسازی کامل ایمیج‌ها و فایل‌های اضافی داکر..."
           docker system prune -a -f --volumes || true
-          
-          echo "✨ پاکسازی کامل با موفقیت انجام شد و فضا آزاد گردید."
-
-      - name: ✅ پایان کار و تایید نهایی
-        if: success()
-        run: |
-          echo "🎉 تمام مراحل با موفقیت به پایان رسید!"
-          echo "🟢 وضعیت اکشن: تیک سبز صادر شد."
+          echo "✨ پاکسازی انجام شد."

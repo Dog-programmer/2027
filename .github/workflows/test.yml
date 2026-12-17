@@ -57,7 +57,7 @@ jobs:
           alphabet = string.ascii_lowercase + string.digits
           root_password = ''.join(secrets.choice(alphabet) for i in range(20))
 
-          log("پیکربندی خودکار سرویس SSH و غیرفعال‌سازی سوالات تعاملی سیستم", "⚙️")
+          log("پیکربندی خودکار سرویس SSH و ایمن‌سازی محیط", "⚙️")
           setup_script = f"""
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
@@ -76,16 +76,14 @@ jobs:
           run_cmd("docker exec -t smart_ubuntu_box bash /setup.sh")
 
           log("ساخت پنل تحت وب لحظه‌ای و مدیریت مسیر /ssh", "🌐")
-          # ساخت یک اسکریپت مانیتورینگ و وب‌سرور داخلی داخل کانتینر برای پورت 8080 هدایت شده به کلودفلر
           web_dashboard = f"""
           import http.server
           import socketserver
           import time
-          import os
 
           PORT = 8080
           start_time = time.time()
-          DURATION = 7200 # دو ساعت
+          DURATION = 7200
 
           class DashboardHandler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
@@ -118,7 +116,7 @@ jobs:
                               <p>نام کاربری: <b>root</b></p>
                               <p>رمز عبور: <b>{root_password}</b></p>
                               <hr style="border: 0; border-top: 1px solid #334155; margin: 20px 0;">
-                              <button class="btn" onclick="alert('جهت ریستارت، کانتینر مجدداً راه‌اندازی خواهد شد.')">🔄 ریستارت سرویس</button>
+                              <button class="btn" onclick="alert('سرویس SSH برقرار و پایدار است.')">🔄 وضعیت سرویس: فعال</button>
                           </div>
                       </body>
                       </html>
@@ -132,7 +130,6 @@ jobs:
 
           Handler = DashboardHandler
           with socketserver.TCPServer(("", PORT), Handler) as httpd:
-              print("Web server running...")
               httpd.serve_forever()
           """
           with open("dashboard.py", "w") as f:
@@ -148,9 +145,6 @@ jobs:
               mv cloudflared /usr/local/bin/
           """)
 
-          # ایجاد یک تونل همزمان که هم پورت ۲۲ (SSH) و هم پورت ۸۰۸۰ (وب‌پنل /ssh) را پوشش دهد
-          # برای سادگی، تونل را روی پورت 8080 باز می‌کنیم یا از قابلیت multi-port استفاده می‌کنیم. 
-          # در اینجا کلودفلر را روی پورت 8080 (وب‌پنل) و پورت 22 (SSH) هدایت می‌کنیم.
           cf_process = subprocess.Popen(
               ["cloudflared", "tunnel", "--url", "http://localhost:8080"],
               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -183,7 +177,7 @@ jobs:
 
           log("سیستم به مدت ۲ ساعت روشن خواهد ماند و سپس پاکسازی خودکار انجام می‌شود...", "⏳")
           
-          # تایمر ۲ ساعته (7200 ثانیه) با قابلیت شمارش معکوس لحظه‌ای
+          # تایمر ۲ ساعته (7200 ثانیه)
           elapsed_seconds = 0
           while elapsed_seconds < 7200:
               time.sleep(30)

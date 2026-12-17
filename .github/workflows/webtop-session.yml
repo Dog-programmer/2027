@@ -1,4 +1,4 @@
-name: 🖥️ دسکتاپ ابری اوبونتو (Webtop + Cloudflare)
+name: 🖥️ دسکتاپ ابری اوبونتو (Webtop + شبکه اصلی و منابع کامل)
 
 on:
   workflow_dispatch:
@@ -8,12 +8,12 @@ permissions:
 
 jobs:
   webtop-session:
-    name: 🚀 راه‌اندازی نشست ۳ ساعته اوبونتو
+    name: 🚀 راه‌اندازی نشست ۳ ساعته اوبونتو با کل منابع
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: ⚙️ اجرای هسته مرکزی مدیریت، فضای ذخیره‌سازی و ایزوله‌سازی (Python)
+      - name: ⚙️ اجرای هسته مرکزی مدیریت، بهینه‌سازی دیسک، شبکه اصلی و ایزوله‌سازی (Python)
         shell: bash
         run: |
           cat <<'EOF' > /tmp/manage_webtop.py
@@ -39,7 +39,6 @@ jobs:
 
           SESSION_DURATION = 10800  # دقیقاً ۳ ساعت (۱۰۸۰۰ ثانیه)
           CONTAINER_NAME = "webtop-ubuntu-xfce"
-          DOCKER_NET_NAME = "webtop-isolated-net"
           WEBTOP_REPO_API = "https://api.github.com/repos/linuxserver/docker-webtop/releases?per_page=30"
           CLOUDFLARED_REPO_API = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
           FALLBACK_WEBTOP_IMAGE = "lscr.io/linuxserver/webtop:ubuntu-xfce"
@@ -115,13 +114,33 @@ jobs:
               cmds = [
                   ("هسته و معماری", ["uname", "-a"]),
                   ("نسخه سیستم‌عامل", ["bash", "-c", "grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release"]),
-                  ("حافظه رم", ["free", "-h"]),
+                  ("حافظه رم و Swap", ["free", "-h"]),
                   ("تعداد هسته پردازنده", ["nproc"]),
               ]
               for label, cmd in cmds:
                   res = run_cmd(cmd, check=False, capture_output=True)
                   output = res.stdout.strip().replace("\n", " | ")
                   log("ℹ️", "سیستم میزبان", f"{label}: {output}")
+
+
+          def tune_host_network() -> None:
+              log("⚡", "بهینه‌سازی شبکه", "در حال تنظیم بافرهای شبکه هسته لینوکس برای بیشترین سرعت روی کارت شبکه اصلی...")
+              for param in (
+                  "net.core.rmem_max=16777216",
+                  "net.core.wmem_max=16777216",
+                  "net.ipv4.tcp_rmem=4096 87380 16777216",
+                  "net.ipv4.tcp_wmem=4096 65536 16777216",
+              ):
+                  run_cmd(["sysctl", "-w", param], use_sudo=True, check=False, capture_output=True)
+
+              for label, cmd in (
+                  ("اینترفیس‌های شبکه میزبان", ["ip", "-br", "addr"]),
+                  ("وضعیت و سرعت لینک کارت شبکه اصلی", ["bash", "-c", "ethtool eth0 2>/dev/null | grep -E 'Speed|Duplex|Link detected' || true"]),
+              ):
+                  res = run_cmd(cmd, use_sudo=True, check=False, capture_output=True)
+                  out = res.stdout.strip().replace("\n", " | ")
+                  if out:
+                      log("🌐", "شبکه میزبان", f"{label}: {out}")
 
 
           def ensure_docker() -> None:
@@ -233,11 +252,30 @@ jobs:
               raise RuntimeError("دانلود ایمیج Ubuntu XFCE با شکست مواجه شد.")
 
 
+          def reclaim_unused_runner_space() -> None:
+              """Remove unused pre-installed CI SDKs outside Docker so maximum disk space is available."""
+              sdk_paths = [
+                  "/usr/local/lib/android",
+                  "/usr/share/dotnet",
+                  "/opt/ghc",
+                  "/opt/hostedtoolcache",
+                  "/usr/local/.ghcup",
+                  "/usr/local/share/boost",
+              ]
+              existing = [p for p in sdk_paths if Path(p).exists()]
+              if not existing:
+                  return
+              log("🧹", "آزادسازی دیسک", f"در حال حذف SDKهای بلااستفاده رانر برای افزایش فضای آزاد ({len(existing)} پوشه)...")
+              run_cmd(["rm", "-rf"] + existing, use_sudo=True, check=False, capture_output=True)
+
+
           def inspect_and_allocate_storage() -> tuple[int, Path]:
-              """Inspect all runner disks/filesystems and allocate 50GB (>50GB free) or 10GB (<=50GB free)."""
+              """Inspect all runner disks/filesystems outside Docker and allocate 50GB (>50GB) or 10GB (<=50GB)."""
               global allocated_disk_gb, allocated_disk_img
 
-              log("💾", "فضای ذخیره‌سازی", "══════════ بررسی کل هارد و پارتیشن‌های GitHub Actions ══════════")
+              reclaim_unused_runner_space()
+
+              log("💾", "فضای ذخیره‌سازی", "══════════ بررسی کل هارد و پارتیشن‌های میزبان (خارج از Docker) ══════════")
               for title, cmd in (
                   ("لیست دیسک‌ها (lsblk)", ["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,FSAVAIL,MOUNTPOINT"]),
                   ("جدول فضا (df -h)", ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"]),
@@ -248,7 +286,6 @@ jobs:
                       if line.strip():
                           log("💾", "فضای ذخیره‌سازی", line)
 
-              # Parse real block filesystems in bytes
               df_res = run_cmd(
                   ["df", "-B1", "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay"],
                   check=True,
@@ -275,7 +312,6 @@ jobs:
                   except ValueError:
                       continue
 
-                  # Verify writable with sudo/root
                   probe_dir = Path("/var/tmp") if mountpoint == "/" else Path(mountpoint)
                   if not probe_dir.exists():
                       continue
@@ -290,17 +326,16 @@ jobs:
                   log("💽", "تخصیص هارد", f"بیشترین فضای آزاد یافت‌شده روی «{best_mount}» برابر {avail_gb:.2f} GiB (بالاتر از ۵۰ گیگ) است -> تخصیص ۵۰ گیگابایت فضا!")
               else:
                   allocated_disk_gb = 10
-                  log("💽", "تخصیص هارد", f"بیشترین فضای آزاد یافت‌شده روی «{best_mount}» برابر {avail_gb:.2f} GiB (کمتر از ۵۰ گیگ) است -> تخصیص ۱۰ گیگابایت فضا!")
+                  log("💽", "تخصیص هارد", f"بیشترین فضای آزاد یافت‌شده روی «{best_mount}» برابر {avail_gb:.2f} GiB (کمتر از ۵۰ گیگ) است -> تخصیص ۱۰ گیگابایت فضا (و فضای اضافی در {HOST_MOUNT_PATH} در دسترس است)!")
 
               base_dir = Path("/var/tmp") if best_mount == "/" else Path(best_mount)
               allocated_disk_img = base_dir / "webtop_allocated_disk.img"
 
-              # Clean any previous mount/image if present
               run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
               if allocated_disk_img.exists():
                   run_cmd(["rm", "-f", str(allocated_disk_img)], use_sudo=True, check=False)
 
-              log("⚙️", "تخصیص هارد", f"در حال ساخت و فرمت دیسک مجازی {allocated_disk_gb}GB (ext4) در {allocated_disk_img}...")
+              log("⚙️", "تخصیص هارد", f"در حال ساخت و فرمت دیسک اختصاصی {allocated_disk_gb}GB (ext4) در {allocated_disk_img}...")
               run_cmd(["truncate", "-s", f"{allocated_disk_gb}G", str(allocated_disk_img)], use_sudo=True)
               run_cmd(["mkfs.ext4", "-F", "-q", "-L", "webtop_data", str(allocated_disk_img)], use_sudo=True)
               run_cmd(["mkdir", "-p", str(DISK_MOUNT_DIR)], use_sudo=True)
@@ -387,12 +422,14 @@ jobs:
 
 
           def log_container_os_diagnostics() -> None:
-              log("🔍", "سیستم‌عامل کانتینر", "══════════ وضعیت سیستم‌عامل، هارد و پورت‌های داخل کانتینر ══════════")
+              log("🔍", "سیستم‌عامل کانتینر", "══════════ وضعیت منابع، شبکه، هارد و پورت‌های داخل کانتینر ══════════")
               diag_script = (
                   "echo '--- سیستم‌عامل ---'; cat /etc/os-release | head -n 4; "
-                  "echo '--- فضای /config داخل کانتینر ---'; df -h /config; "
+                  "echo '--- منابع تخصیص‌یافته ---'; echo \"CPU: $(nproc) | RAM: $(free -h | awk '/Mem:/ {print $2}')\"; "
+                  "echo '--- اینترفیس شبکه داخل کانتینر ---'; ip -br addr 2>/dev/null || true; "
+                  "echo '--- فضای /config و /mnt/host_root ---'; df -h /config /mnt/host_root; "
                   "echo '--- فرآیندهای دسکتاپ و استریم ---'; ps -eo pid,user,stat,comm | grep -E 'xfce|xfwm|xfdesktop|selkies|nginx|Xorg|Xvfb|dbus|pulse' | head -n 35; "
-                  "echo '--- پورت‌های فعال ---'; ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || true"
+                  "echo '--- پورت‌های فعال ---'; ss -tulpn 2>/dev/null | grep -E '3000|3001' || true"
               )
               res = run_cmd(
                   ["docker", "exec", CONTAINER_NAME, "sh", "-c", diag_script],
@@ -434,21 +471,6 @@ jobs:
                       log("🛠️", "بازیابی XFCE", line)
 
 
-          def create_isolated_docker_network() -> None:
-              run_cmd(
-                  ["docker", "network", "rm", DOCKER_NET_NAME],
-                  use_sudo=True,
-                  check=False,
-                  capture_output=True,
-              )
-              log("🛡️", "شبکه ایزوله", f"در حال ساخت شبکه ایزوله Docker ({DOCKER_NET_NAME})...")
-              run_cmd(
-                  ["docker", "network", "create", "--driver", "bridge", DOCKER_NET_NAME],
-                  use_sudo=True,
-                  capture_output=True,
-              )
-
-
           def start_webtop_and_wait_ready(password: str) -> None:
               global active_image_name
               candidate = resolve_latest_ubuntu_webtop_image()
@@ -466,20 +488,16 @@ jobs:
                   check=False,
                   capture_output=True,
               )
-              create_isolated_docker_network()
 
-              log("🚀", "مرحله ۴ از ۶", f"در حال اجرای کانتینر ایزوله {CONTAINER_NAME} با فضای {alloc_gb}GB روی پورت HTTPS {WEBTOP_HTTPS_PORT}...")
+              log("🚀", "مرحله ۴ از ۶", f"در حال اجرای کانتینر {CONTAINER_NAME} با شبکه اصلی (--network host)، کل CPU/RAM، دیسک {alloc_gb}GB روی پورت HTTPS {WEBTOP_HTTPS_PORT}...")
               docker_args = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
-                  "--shm-size=1gb",
+                  "--network", "host",
+                  "--shm-size=2gb",
+                  "--ulimit", "nofile=65536:65536",
                   "--security-opt", "seccomp=unconfined",
                   "--security-opt", "apparmor=unconfined",
-                  "--network", DOCKER_NET_NAME,
-                  "--dns", "1.1.1.1",
-                  "--dns", "8.8.8.8",
-                  "-p", f"127.0.0.1:{WEBTOP_HTTP_PORT}:3000",
-                  "-p", f"127.0.0.1:{WEBTOP_HTTPS_PORT}:3001",
                   "-e", "PUID=1000",
                   "-e", "PGID=1000",
                   "-e", "TZ=Etc/UTC",
@@ -717,7 +735,6 @@ jobs:
               except Exception as exc:
                   log("⚠️", "پاک‌سازی", f"هشدار حذف کانتینر: {exc}")
 
-              # Unmount and remove allocated virtual disk
               if DISK_MOUNT_DIR.exists():
                   run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True, timeout=4)
                   run_cmd(["rmdir", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
@@ -733,9 +750,8 @@ jobs:
                   except Exception:
                       pass
 
-              log("🗑️", "پاک‌سازی", "در حال حذف ایمیج، شبکه ایزوله و منابع موقت Docker...")
+              log("🗑️", "پاک‌سازی", "در حال حذف ایمیج و منابع موقت Docker...")
               for prune_cmd in (
-                  ["docker", "network", "rm", DOCKER_NET_NAME],
                   ["docker", "rmi", "-f", active_image_name],
                   ["docker", "image", "prune", "-f"],
                   ["docker", "volume", "prune", "-f"],
@@ -763,6 +779,7 @@ jobs:
 
               try:
                   log_host_os_info()
+                  tune_host_network()
                   ensure_docker()
                   ensure_latest_cloudflared()
 
@@ -794,7 +811,8 @@ jobs:
                   print("  👤 نام کاربری             : root", flush=True)
                   print(f"  🔐 رمز عبور               : {password}", flush=True)
                   print(f"  💾 فضای دیسک اختصاصی     : {allocated_disk_gb} GB (متصل به /config)", flush=True)
-                  print(f"  📁 مسیر فایل‌های میزبان   : {HOST_MOUNT_PATH}", flush=True)
+                  print(f"  📁 کل فضای میزبان آزادشده : {HOST_MOUNT_PATH}", flush=True)
+                  print("  ⚡ حالت شبکه کانتینر       : host (اتصال مستقیم به کارت شبکه اصلی eth0)", flush=True)
                   print(f"  🐳 نسخه ایمیج اجراشده     : {active_image_name}", flush=True)
                   print(f"  ⏳ مدت اعتبار نشست        : {SESSION_DURATION} ثانیه (۳ ساعت)", flush=True)
                   print("═" * 74 + "\n", flush=True)

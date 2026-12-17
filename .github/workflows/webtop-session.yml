@@ -1,0 +1,364 @@
+name: Webtop Remote Desktop Session
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webtop-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+
+    steps:
+      - name: Run Python Webtop Orchestrator
+        shell: bash
+        run: |
+          cat <<'EOF' > /tmp/manage_webtop.py
+          #!/usr/bin/env python3
+          import os
+          import re
+          import sys
+          import time
+          import shutil
+          import signal
+          import string
+          import secrets
+          import threading
+          import subprocess
+          import urllib.request
+          import urllib.error
+          from pathlib import Path
+
+          SESSION_DURATION = 10800  # 3 hours in seconds
+          CONTAINER_NAME = "webtop-ubuntu-xfce"
+          IMAGE_NAME = "lscr.io/linuxserver/webtop:ubuntu-xfce"
+          WEBTOP_HTTP_PORT = 3000
+          HOST_MOUNT_PATH = "/mnt/host_root"
+          TEMP_DEB_PATH = Path("/tmp/cloudflared.deb")
+          SCRIPT_PATH = Path("/tmp/manage_webtop.py")
+
+          stop_event = threading.Event()
+          cleanup_lock = threading.Lock()
+          cleaned_up = False
+          cloudflared_proc = None
+
+
+          def log(msg: str) -> None:
+              timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+              print(f"[{timestamp} UTC] {msg}", flush=True)
+
+
+          def cmd_prefix() -> list[str]:
+              return [] if os.geteuid() == 0 else ["sudo"]
+
+
+          def run_cmd(
+              args: list[str],
+              use_sudo: bool = False,
+              check: bool = True,
+              capture_output: bool = False,
+              timeout: int | None = None,
+          ) -> subprocess.CompletedProcess:
+              full_cmd = (cmd_prefix() + args) if use_sudo else args
+              return subprocess.run(
+                  full_cmd,
+                  check=check,
+                  text=True,
+                  capture_output=capture_output,
+                  timeout=timeout,
+              )
+
+
+          def handle_signal(signum, _frame) -> None:
+              sig_name = signal.Signals(signum).name
+              log(f"Signal {sig_name} received. Initiating graceful shutdown and cleanup...")
+              stop_event.set()
+
+
+          def ensure_docker() -> None:
+              log("Checking Docker installation...")
+              if shutil.which("docker") is None:
+                  log("Docker not found. Installing docker.io via apt...")
+                  run_cmd(["apt-get", "update", "-y"], use_sudo=True)
+                  run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True)
+
+              # Ensure Docker daemon is running
+              info_check = run_cmd(
+                  ["docker", "info"], use_sudo=True, check=False, capture_output=True
+              )
+              if info_check.returncode != 0:
+                  log("Starting Docker daemon...")
+                  run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False)
+                  run_cmd(["service", "docker", "start"], use_sudo=True, check=False)
+
+                  for _ in range(15):
+                      if run_cmd(
+                          ["docker", "info"], use_sudo=True, check=False, capture_output=True
+                      ).returncode == 0:
+                          break
+                      time.sleep(2)
+                  else:
+                      raise RuntimeError("Docker daemon failed to start.")
+
+              log("Docker is ready.")
+
+
+          def ensure_cloudflared() -> None:
+              log("Checking Cloudflared installation...")
+              if shutil.which("cloudflared") is None:
+                  arch_res = run_cmd(
+                      ["dpkg", "--print-architecture"], check=True, capture_output=True
+                  )
+                  arch = arch_res.stdout.strip() or "amd64"
+                  download_url = (
+                      f"https://github.com/cloudflare/cloudflared/releases/latest/download/"
+                      f"cloudflared-linux-{arch}.deb"
+                  )
+                  log(f"Downloading Cloudflared from official repository ({download_url})...")
+                  urllib.request.urlretrieve(download_url, TEMP_DEB_PATH)
+
+                  log("Installing Cloudflared package...")
+                  install_res = run_cmd(
+                      ["dpkg", "-i", str(TEMP_DEB_PATH)], use_sudo=True, check=False
+                  )
+                  if install_res.returncode != 0:
+                      run_cmd(["apt-get", "update", "-y"], use_sudo=True)
+                      run_cmd(["apt-get", "install", "-f", "-y"], use_sudo=True)
+
+                  if TEMP_DEB_PATH.exists():
+                      TEMP_DEB_PATH.unlink(missing_ok=True)
+
+              ver = run_cmd(["cloudflared", "--version"], check=True, capture_output=True)
+              log(f"Cloudflared ready: {ver.stdout.strip()}")
+
+
+          def generate_password(length: int = 20) -> str:
+              alphabet = string.ascii_lowercase
+              return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+          def start_webtop(password: str) -> None:
+              log(f"Pulling image {IMAGE_NAME} (this may take a couple of minutes)...")
+              run_cmd(["docker", "pull", IMAGE_NAME], use_sudo=True)
+
+              # Clean any pre-existing container with the same name
+              run_cmd(
+                  ["docker", "rm", "-f", CONTAINER_NAME],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+              )
+
+              log(f"Starting container {CONTAINER_NAME}...")
+              docker_args = [
+                  "docker", "run", "-d",
+                  "--name", CONTAINER_NAME,
+                  "--shm-size=1gb",
+                  "--security-opt", "seccomp=unconfined",
+                  "--network", "bridge",
+                  "--dns", "1.1.1.1",
+                  "--dns", "8.8.8.8",
+                  "-p", f"127.0.0.1:{WEBTOP_HTTP_PORT}:3000",
+                  "-e", "PUID=1000",
+                  "-e", "PGID=1000",
+                  "-e", "TZ=Etc/UTC",
+                  "-e", "CUSTOM_USER=root",
+                  "-e", f"PASSWORD={password}",
+                  "-v", f"/:{HOST_MOUNT_PATH}",
+                  IMAGE_NAME,
+              ]
+              run_cmd(docker_args, use_sudo=True)
+
+              log(f"Waiting for Webtop HTTP service on 127.0.0.1:{WEBTOP_HTTP_PORT}...")
+              url = f"http://127.0.0.1:{WEBTOP_HTTP_PORT}/"
+              deadline = time.monotonic() + 120
+              while time.monotonic() < deadline:
+                  if stop_event.is_set():
+                      return
+                  try:
+                      req = urllib.request.Request(url, method="GET")
+                      with urllib.request.urlopen(req, timeout=3) as resp:
+                          if resp.status in (200, 401, 403):
+                              log("Webtop web service is up and responding.")
+                              return
+                  except urllib.error.HTTPError as exc:
+                      # HTTP 401 is expected when HTTP Basic Auth (CUSTOM_USER/PASSWORD) is enabled
+                      if exc.code in (401, 403):
+                          log("Webtop web service is up and Basic Auth is active.")
+                          return
+                  except Exception:
+                      pass
+                  time.sleep(2)
+
+              raise RuntimeError("Webtop service did not become ready within timeout.")
+
+
+          def start_cloudflared() -> str:
+              global cloudflared_proc
+              log("Starting Cloudflare Quick Tunnel...")
+              cloudflared_proc = subprocess.Popen(
+                  [
+                      "cloudflared",
+                      "tunnel",
+                      "--no-autoupdate",
+                      "--url",
+                      f"http://127.0.0.1:{WEBTOP_HTTP_PORT}",
+                  ],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  bufsize=1,
+                  start_new_session=True,
+              )
+
+              tunnel_url_holder: list[str] = []
+              url_found_event = threading.Event()
+              pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+              def reader_loop() -> None:
+                  assert cloudflared_proc is not None and cloudflared_proc.stdout is not None
+                  for line in cloudflared_proc.stdout:
+                      match = pattern.search(line)
+                      if match and not url_found_event.is_set():
+                          tunnel_url_holder.append(match.group(0))
+                          url_found_event.set()
+
+              reader_thread = threading.Thread(target=reader_loop, daemon=True)
+              reader_thread.start()
+
+              if not url_found_event.wait(timeout=60):
+                  raise RuntimeError("Failed to obtain trycloudflare.com URL within 60 seconds.")
+
+              return tunnel_url_holder[0]
+
+
+          def is_container_running() -> bool:
+              res = run_cmd(
+                  ["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=5,
+              )
+              return res.returncode == 0 and res.stdout.strip().lower() == "true"
+
+
+          def cleanup() -> None:
+              global cleaned_up, cloudflared_proc
+              with cleanup_lock:
+                  if cleaned_up:
+                      return
+                  cleaned_up = True
+
+              log("Starting cleanup...")
+
+              # 1. Stop Cloudflare Tunnel
+              if cloudflared_proc is not None and cloudflared_proc.poll() is None:
+                  log("Stopping Cloudflare Tunnel...")
+                  try:
+                      cloudflared_proc.terminate()
+                      cloudflared_proc.wait(timeout=2)
+                  except subprocess.TimeoutExpired:
+                      cloudflared_proc.kill()
+                      cloudflared_proc.wait(timeout=2)
+                  except Exception as exc:
+                      log(f"Warning stopping cloudflared: {exc}")
+
+              # 2. Stop and remove Docker container
+              log(f"Stopping and removing container {CONTAINER_NAME}...")
+              try:
+                  run_cmd(
+                      ["docker", "rm", "-f", CONTAINER_NAME],
+                      use_sudo=True,
+                      check=False,
+                      capture_output=True,
+                      timeout=5,
+                  )
+              except Exception as exc:
+                  log(f"Warning removing container: {exc}")
+
+              # 3. Prune temporary Docker resources/images/volumes
+              log("Cleaning up Docker images, volumes, and temporary resources...")
+              try:
+                  run_cmd(
+                      ["docker", "system", "prune", "-af", "--volumes"],
+                      use_sudo=True,
+                      check=False,
+                      capture_output=True,
+                      timeout=8,
+                  )
+              except Exception as exc:
+                  log(f"Warning pruning Docker resources: {exc}")
+
+              # 4. Remove temporary local files
+              for tmp_file in (TEMP_DEB_PATH, SCRIPT_PATH):
+                  try:
+                      if tmp_file.exists():
+                          tmp_file.unlink()
+                  except Exception:
+                      pass
+
+              log("Cleanup completed cleanly.")
+
+
+          def main() -> int:
+              signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+
+              try:
+                  ensure_docker()
+                  ensure_cloudflared()
+
+                  if stop_event.is_set():
+                      return 0
+
+                  password = generate_password(20)
+                  start_webtop(password)
+
+                  if stop_event.is_set():
+                      return 0
+
+                  tunnel_url = start_cloudflared()
+
+                  print("\n" + "=" * 64, flush=True)
+                  print("  WEBTOP REMOTE DESKTOP SESSION IS READY", flush=True)
+                  print("=" * 64, flush=True)
+                  print(f"  Tunnel URL   : {tunnel_url}", flush=True)
+                  print("  Username     : root", flush=True)
+                  print(f"  Password     : {password}", flush=True)
+                  print(f"  Host FS Path : {HOST_MOUNT_PATH}", flush=True)
+                  print(f"  Duration     : {SESSION_DURATION} seconds (3 hours)", flush=True)
+                  print("=" * 64 + "\n", flush=True)
+
+                  start_time = time.monotonic()
+                  while not stop_event.is_set():
+                      elapsed = time.monotonic() - start_time
+                      remaining = SESSION_DURATION - elapsed
+                      if remaining <= 0:
+                          log("3-hour session limit reached. Shutting down...")
+                          break
+
+                      if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
+                          log("Cloudflared process exited unexpectedly. Shutting down...")
+                          break
+
+                      if not is_container_running():
+                          log("Webtop container stopped unexpectedly. Shutting down...")
+                          break
+
+                      stop_event.wait(timeout=min(15.0, remaining))
+
+              except Exception as exc:
+                  log(f"Error during execution: {exc}")
+              finally:
+                  cleanup()
+
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          EOF
+          exec python3 -u /tmp/manage_webtop.py

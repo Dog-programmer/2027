@@ -1,10 +1,10 @@
-name: 🚀 تونل کلودفلر به اوبونتو ۲۴.۰۴ ایزوله داخل داکر
+name: 🚀 اوبونتو ۲۴.۰۴ ایزوله در داکر با دسترسی وب‌تِمینال کلودفلر
 
 on:
   workflow_dispatch:
 
 jobs:
-  isolated-ubuntu-tunnel:
+  isolated-web-terminal:
     runs-on: ubuntu-latest
     steps:
       - name: 🎒 آماده‌سازی مخزن
@@ -36,7 +36,7 @@ jobs:
               return process.poll()
 
           log("بررسی مشخصات میزبان و آماده‌سازی سیستم", "🔍")
-          run_command = run_cmd("uname -a && free -h")
+          run_cmd("uname -a && free -h")
 
           log("نصب موتور داکر در لایه بیرونی (میزبان)", "🐳")
           run_cmd("""
@@ -50,43 +50,47 @@ jobs:
               sudo apt-get install -y docker-ce docker-ce-cli containerd.io
           """)
 
-          log("استقرار کانتینر ایزوله اوبونتو ۲۴.۰۴ و مپ کردن پورت SSH روی پورت 2222", "🐧")
-          # پورت 2222 هاست به پورت 22 کانتینر ایزوله متصل می‌شود
-          run_cmd("docker run -d --name isolated_ubuntu -p 2222:22 ubuntu:24.04 sleep infinity")
+          log("استقرار کانتینر ایزوله اوبونتو ۲۴.۰۴ داخل داکر", "🐧")
+          # بالا آوردن کانتینر ایزوله با دسترسی کامل شبکه
+          run_cmd("docker run -d --name isolated_box --network host ubuntu:24.04 sleep infinity")
 
-          # تولید پسورد رندوم ۲۰ کاراکتری امن برای یوزر روت اوبونتو ایزوله
+          # تولید پسورد رندوم ۲۰ کاراکتری امن
           alphabet = string.ascii_lowercase + string.digits
           root_password = ''.join(secrets.choice(alphabet) for i in range(20))
 
-          log("نصب و پیکربندی سرویس SSH داخل کانتینر ایزوله اوبونتو", "⚙️")
+          log("نصب ابزار GoTTY و محیط ترمینال وب داخل کانتینر ایزوله", "⚙️")
           setup_script = f"""
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y openssh-server sudo
-          mkdir -p /var/run/sshd
+          apt-get install -y curl wget sudo
+          
+          # تنظیم پسورد یوزر روت داخل داکر
           echo "root:{root_password}" | chpasswd
-          sed -i "s/#PermitRootLogin prohibit-password/PermitRootLogin yes/" /etc/ssh/sshd_config
-          sed -i "s/PermitRootLogin prohibit-password/PermitRootLogin yes/" /etc/ssh/sshd_config
-          sed -i "s/#PasswordAuthentication yes/PasswordAuthentication yes/" /etc/ssh/sshd_config
-          service ssh start || /usr/sbin/sshd
+          
+          # دانلود ابزار GoTTY برای ارائه ترمینال لینوکس روی پورت وب
+          wget https://github.com/sorenisanerd/gotty/releases/download/v1.5.0/gotty_v1.5.0_linux_amd64.tar.gz
+          tar -xzf gotty_v1.5.0_linux_amd64.tar.gz
+          mv gotty /usr/local/bin/
           """
-          with open("setup_isolated.sh", "w") as f:
+          with open("setup_box.sh", "w") as f:
               f.write(setup_script)
 
-          run_cmd("docker cp setup_isolated.sh isolated_ubuntu:/setup_isolated.sh")
-          run_cmd("docker exec -t isolated_ubuntu bash /setup_isolated.sh")
-          # راه‌اندازی سرویس اس‌اس‌اچ داخل کانتینر
-          run_cmd("docker exec -d isolated_ubuntu /usr/sbin/sshd -D")
+          run_cmd("docker cp setup_box.sh isolated_box:/setup_box.sh")
+          run_cmd("docker exec -t isolated_box bash /setup_box.sh")
 
-          log("نصب ابزار تونل کلودفلر در لایه بیرون (میزبان) و هدایت به پورت 2222", "☁️")
+          log("اجرای ترمینال تحت وب داخل کانتینر روی پورت ۸۰۸۰", "🌐")
+          # اجرای gotty داخل کانتینر ایزوله با دسترسی کامل به bash روت
+          run_cmd("docker exec -d isolated_box gotty --permit-write --port 8080 bash")
+
+          log("نصب و راه‌اندازی تونل کلودفلر در لایه بیرون (میزبان) هدایت شده به پورت ۸۰۸۰", "☁️")
           run_cmd("""
               curl -L --output /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 &&
               chmod +x /usr/local/bin/cloudflared
           """)
 
-          # باز کردن تونل مستقیم روی پورت 2222 که به اوبونتو ایزوله داخل داکر متصل است
+          # باز کردن تونل روی پورت 8080 که ترمینال وب اوبونتو ایزوله روی آن قرار دارد
           cf_process = subprocess.Popen(
-              ["cloudflared", "tunnel", "--url", "ssh://localhost:2222"],
+              ["cloudflared", "tunnel", "--url", "http://localhost:8080"],
               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
           )
 
@@ -103,15 +107,13 @@ jobs:
                           break
 
           print("\n" + "="*70)
-          print("🎉 ساختار کامل شد! اوبونتو ۲۴.۰۴ در فضای ایزوله داکر پشت تونل کلودفلر:")
+          print("🎉 ساختار ایزوله کامل شد! ترمینال تحت وب اوبونتو ۲۴.۰۴:")
           print("="*70)
-          print(f"👤 نام کاربری اوبونتو : root")
-          print(f"🔑 پسورد رندوم امن    : {root_password}")
+          print(f"👤 نام کاربری روت : root")
+          print(f"🔑 پسورد ورود    : {root_password}")
           if tunnel_url:
-              clean_host = tunnel_url.replace('https://', '')
-              print(f"🌐 آدرس هاست تونل    : {clean_host}")
-              print(f"💡 برای اتصال از طریق ترمینال (در صورت داشتن ابزار cloudflared در سیستم خودتان):")
-              print(f"   ssh root@{clean_host} -o ProxyCommand='cloudflared access ssh --hostname %h'")
+              print(f"🌐 لینک مستقیم ورود به ترمینال وب : {tunnel_url}")
+              print(f"💡 کافیست روی لینک بالا کلیک کنید تا محیط ترمینال اوبونتو باز شود.")
           else:
               print("⚠️ لینک تونل در لاگ‌های بالا تولید شد.")
           print("="*70 + "\n")
@@ -129,6 +131,6 @@ jobs:
                   sys.stdout.flush()
 
           log("زمان ۲ ساعت به اتمام رسید. در حال انجام پاکسازی کامل...", "🧹")
-          run_cmd("docker stop isolated_ubuntu && docker rm isolated_ubuntu")
+          run_cmd("docker stop isolated_box && docker rm isolated_box")
           run_cmd("docker system prune -a -f --volumes")
           log("✨ پاکسازی کامل با موفقیت انجام شد و اکشن بسته شد!", "🟢")

@@ -1,62 +1,103 @@
-name: 🚀 تست کامل سیستم، داکر و اسپیدتست
+name: 🐍 هسته مرکزی پایتون در گیت‌هاب اکشنز
 
 on:
   workflow_dispatch:
 
 jobs:
-  run-test:
-    name: ⚙️ اجرای مراحل تست
+  python-core-engine:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 📦 دریافت کد
+      - name: 📦 آماده‌سازی مخزن
         uses: actions/checkout@v4
 
-      - name: 🔍 مشخصات هاست گیت‌هاب و IP
-        run: |
-          echo "=================================================="
-          echo "🖥️ مشخصات سرور اجرایی گیت‌هاب:"
-          echo "=================================================="
-          uname -a
-          lscpu | grep 'Model name' || true
-          free -h
-          df -h /
-          curl -s ifconfig.me && echo ""
-          echo "=================================================="
+      - name: ⚙️ نصب محیط پایتون
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
 
-      - name: 🐳 نصب داکر
+      - name: 🚀 اجرای هسته اصلی پایتون (مدیر کل سیستم)
+        shell: python
         run: |
-          echo "🔄 در حال نصب داکر..."
-          sudo apt-get update
-          sudo apt-get install -y ca-certificates curl gnupg
-          sudo install -m 0755 -d /etc/apt/keyrings
-          curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-          sudo chmod a+r /etc/apt/keyrings/docker.gpg
-          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y docker-ce docker-ce-cli containerd.io
-          echo "✅ داکر نصب شد."
+          import subprocess
+          import re
+          import sys
 
-      - name: 🐧 اجرای اوبونتو 24.04 با دسترسی روت
-        run: |
-          echo "🚀 راه‌اندازی کانتینر اوبونتو 24.04..."
-          docker run -d --name ubuntu24_container ubuntu:24.04 sleep infinity
-          echo "👑 بررسی دسترسی روت و مشخصات داخل کانتینر:"
-          docker exec -t ubuntu24_container bash -c "whoami && cat /etc/os-release"
+          def log(msg):
+              print(f"\n{msg}")
+              sys.stdout.flush()
 
-      - name: ⚡ اجرای اسپیدتست در اوبونتو
-        run: |
-          echo "📥 نصب اسپیدتست در کانتینر..."
-          docker exec -t ubuntu24_container bash -c "apt-get update && apt-get install -y curl wget gnupg && curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash && apt-get install -y speedtest"
+          def run_cmd(command):
+              process = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              while True:
+                  output = process.stdout.readline()
+                  if output == '' and process.poll() is not None:
+                      break
+                  if output:
+                      print(output.strip())
+                      sys.stdout.flush()
+              return process.poll()
+
+          log("==================================================")
+          log("🖥️ [مرحله ۱] تشخیص مشخصات فنی هاست گیت‌هاب و IP")
+          log("==================================================")
+          run_cmd("uname -a && free -h && df -h / && curl -s ifconfig.me")
+
+          log("\n==================================================")
+          log("🐳 [مرحله ۲] نصب و راه‌اندازی داکر (Docker)")
+          log("==================================================")
+          run_cmd("""
+              sudo apt-get update &&
+              sudo apt-get install -y ca-certificates curl gnupg &&
+              sudo install -m 0755 -d /etc/apt/keyrings &&
+              curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg &&
+              sudo chmod a+r /etc/apt/keyrings/docker.gpg &&
+              echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null &&
+              sudo apt-get update &&
+              sudo apt-get install -y docker-ce docker-ce-cli containerd.io
+          """)
+          log("✅ داکر با موفقیت نصب شد.")
+
+          log("\n==================================================")
+          log("🐧 [مرحله ۳] راه‌اندازی کانتینر اوبونتو 24.04 با دسترسی روت")
+          log("==================================================")
+          run_cmd("docker run -d --name ubuntu24_container ubuntu:24.04 sleep infinity")
+          log("👑 بررسی دسترسی روت و مشخصات کانتینر:")
+          run_cmd("docker exec -t ubuntu24_container bash -c 'whoami && cat /etc/os-release'")
+
+          log("\n==================================================")
+          log("⚡ [مرحله ۴] نصب و اجرای اسپیدتست در اوبونتو ۲۴.۰۴")
+          log("==================================================")
+          run_cmd("""
+              docker exec -t ubuntu24_container bash -c '
+                  apt-get update && 
+                  apt-get install -y curl wget gnupg && 
+                  curl -s https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash && 
+                  apt-get install -y speedtest
+              '
+          """)
           
-          echo "🚀 در حال انجام تست سرعت..."
-          docker exec -t ubuntu24_container speedtest --accept-license --accept-gdpr
+          log("🚀 در حال اجرای تست سرعت اینترنت...")
+          speed_process = subprocess.run(
+              "docker exec -t ubuntu24_container speedtest --accept-license --accept-gdpr",
+              shell=True, capture_output=True, text=True
+          )
+          print(speed_process.stdout)
 
-      - name: 🧹 پاکسازی کامل
-        if: always()
-        run: |
-          echo "🗑️ در حال پاکسازی کانتینرها..."
-          docker stop ubuntu24_container || true
-          docker rm ubuntu24_container || true
-          docker system prune -a -f --volumes || true
-          echo "✨ پاکسازی انجام شد."
+          log("==================================================")
+          log("🔗 لینک مستقیم نتیجه تست سرعت (Speedtest URL):")
+          urls = re.findall(r'https://www\.speedtest\.net/result/[c-z0-9]+', speed_process.stdout)
+          if urls:
+              for url in urls:
+                  log(f"👉 {url}")
+          else:
+              log("📌 نتیجه در خروجی متنی بالا درج شده است.")
+          log("==================================================")
+
+          log("\n==================================================")
+          log("🧹 [مرحله ۵] پاکسازی کامل کانتینرها و فضای داکر")
+          log("==================================================")
+          run_cmd("docker stop ubuntu24_container && docker rm ubuntu24_container")
+          run_cmd("docker system prune -a -f --volumes")
+          log("✨ پاکسازی کامل با موفقیت انجام شد.")
+          log("🎉 تمام وظایف با موفقیت به پایان رسید و اکشن بسته می‌شود.")

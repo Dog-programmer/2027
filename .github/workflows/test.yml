@@ -76,7 +76,9 @@ jobs:
           run_cmd("docker exec -t smart_ubuntu_box bash /setup.sh")
 
           log("ساخت پنل تحت وب لحظه‌ای و مدیریت مسیر /ssh", "🌐")
-          web_dashboard = f"""
+          
+          # ساخت اسکریپت وب‌سرور پایتون به صورت امن بدون تداخل با آکولادها
+          web_dashboard_code = '''
           import http.server
           import socketserver
           import time
@@ -84,6 +86,7 @@ jobs:
           PORT = 8080
           start_time = time.time()
           DURATION = 7200
+          ROOT_PASS = "ROOT_PASSWORD_PLACEHOLDER"
 
           class DashboardHandler(http.server.SimpleHTTPRequestHandler):
               def do_GET(self):
@@ -95,32 +98,32 @@ jobs:
                       self.send_response(200)
                       self.send_header('Content-type', 'text/html; charset=utf-8')
                       self.end_headers()
-                      html = f'''
+                      html = f"""
                       <html>
                       <head>
                           <title>محیط مدیریت اوبونتو ۲۴.۰۴</title>
-                          <meta http-equiv="refresh" content="5">
+                          <meta http-equiv=\"refresh\" content=\"5\">
                           <style>
                               body {{ font-family: Tahoma, sans-serif; background: #0f172a; color: #f8fafc; text-align: center; padding: 50px; direction: rtl; }}
                               .card {{ background: #1e293b; padding: 30px; border-radius: 15px; display: inline-block; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }}
                               h1 {{ color: #38bdf8; }}
                               .timer {{ font-size: 24px; color: #f43f5e; font-weight: bold; margin: 20px 0; }}
-                              .btn {{ background: #e11d48; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; }}
+                              .btn {{ background: #10b981; color: white; border: none; padding: 10px 20px; border-radius: 5px; cursor: pointer; font-size: 16px; }}
                           </style>
                       </head>
                       <body>
-                          <div class="card">
+                          <div class=\"card\">
                               <h1>🛡️ پنل کنترل سیستم‌عامل اوبونتو ۲۴.۰۴</h1>
                               <p>سیستم در فضای ایزوله داکر و با دسترسی روت فعال است.</p>
-                              <div class="timer">⏳ زمان باقی‌مانده تا پاکسازی خودکار: {rem_mins} دقیقه</div>
+                              <div class=\"timer\">⏳ زمان باقی‌مانده تا پاکسازی خودکار: {rem_mins} دقیقه</div>
                               <p>نام کاربری: <b>root</b></p>
-                              <p>رمز عبور: <b>{root_password}</b></p>
-                              <hr style="border: 0; border-top: 1px solid #334155; margin: 20px 0;">
-                              <button class="btn" onclick="alert('سرویس SSH برقرار و پایدار است.')">🔄 وضعیت سرویس: فعال</button>
+                              <p>رمز عبور: <b>{ROOT_PASS}</b></p>
+                              <hr style=\"border: 0; border-top: 1px solid #334155; margin: 20px 0;\">
+                              <button class=\"btn\">🟢 وضعیت سرویس: آنلاین و پایدار</button>
                           </div>
                       </body>
                       </html>
-                      '''
+                      """
                       self.wfile.write(html.encode('utf-8'))
                   else:
                       self.send_response(200)
@@ -131,9 +134,13 @@ jobs:
           Handler = DashboardHandler
           with socketserver.TCPServer(("", PORT), Handler) as httpd:
               httpd.serve_forever()
-          """
+          '''
+
+          # جایگزینی پسورد رندوم واقعی درون کد وب‌سرور
+          web_dashboard_code = web_dashboard_code.replace("ROOT_PASSWORD_PLACEHOLDER", root_password)
+
           with open("dashboard.py", "w") as f:
-              f.write(web_dashboard)
+              f.write(web_dashboard_code)
 
           run_cmd("docker cp dashboard.py smart_ubuntu_box:/dashboard.py")
           run_cmd("docker exec -d smart_ubuntu_box python3 /dashboard.py")

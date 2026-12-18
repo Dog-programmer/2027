@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: '📌 لطفاً دستور اجرایی مورد نظر را انتخاب کنید:'
+        description: '⚡ [منوی مدیریت] لطفاً یکی از گزینه‌های زیر را انتخاب کنید:'
         required: true
         default: '🚀 اجرا و راه‌اندازی نشست'
         type: choice
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - بررسی دستور، آماده‌سازی سیستم و پیکربندی فضا
+      - name: 📦 مرحله ۱ از ۲ - اسکن هوشمند هارد، تخصیص ۵۰ گیگابایت و آماده‌سازی سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -87,11 +87,10 @@ jobs:
 
           def main() -> int:
               mode = os.environ.get("OPERATION_MODE", "🚀 اجرا و راه‌اندازی نشست")
-              log("📌", "وضعیت عملیات", f"دستور دریافتی از کاربر: {mode}")
+              log("📌", "وضعیت عملیات", f"دستور دریافتی از منوی اکشنز: {mode}")
 
               if "پاک‌سازی" in mode:
                   perform_deep_cleanup()
-                  # خروج با وضعیت ویژه تا مرحله بعدی رد شود یا متوقف گردد
                   print("CLEANUP_ONLY_TRIGGERED", flush=True)
                   return 0
 
@@ -113,11 +112,11 @@ jobs:
 
               run_cmd(["chown", "-R", "1000:1000", str(ws)], use_sudo=True, check=False, capture_output=True)
 
-              log("⚡", "بهینه‌سازی", "تنظیم پارامترهای ارتباطی شبکه میزبان...")
+              log("⚡", "بهینه‌سازی شبکه", "تنظیم پارامترهای ارتباطی شبکه میزبان...")
               for param in ("net.core.rmem_max=16777216", "net.core.wmem_max=16777216"):
                   run_cmd(["sysctl", "-w", param], use_sudo=True, check=False, capture_output=True)
 
-              log("🐳", "محیط اجرا", "بررسی موتور اجرای کانتینر...")
+              log("🐳", "محیط اجرا", "بررسی موتور اجرای کانتینر و پکیج‌ها...")
               if shutil.which("docker") is None:
                   run_cmd(["apt-get", "update", "-y"], use_sudo=True)
                   run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True)
@@ -126,7 +125,7 @@ jobs:
                   run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False)
                   time.sleep(3)
 
-              log("☁️", "تونل امن", "بررسی و به‌روزرسانی ابزار ارتباطی...")
+              log("☁️", "تونل امن", "دریافت آخرین نسخه ابزار ارتباطی امن از مخزن رسمی...")
               arch = run_cmd(["dpkg", "--print-architecture"], capture_output=True).stdout.strip() or "amd64"
               deb_url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-{arch}.deb"
               if shutil.which("cloudflared") is None:
@@ -134,7 +133,7 @@ jobs:
                   run_cmd(["dpkg", "-i", str(TEMP_DEB_PATH)], use_sudo=True, check=False)
                   TEMP_DEB_PATH.unlink(missing_ok=True)
 
-              log("⬇️", "بارگذاری پکیج", "در حال دریافت ایمیج اصلی پردازشی...")
+              log("⬇️", "بارگذاری پکیج", "در حال دریافت آخرین نسخه سازگار ایمیج پردازشی...")
               chosen_image = FALLBACK_RUNTIME_IMAGE
               try:
                   req = urllib.request.Request(RUNTIME_REPO_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "worker"})
@@ -151,7 +150,7 @@ jobs:
 
               run_cmd(["docker", "pull", chosen_image], use_sudo=True)
 
-              log("💾", "فضای دیسک", "در حال تخصیص فضای اختصاصی ذخیره‌سازی...")
+              log("💾", "الگوریتم اسکن هارد", "اسکن فضای ذخیره‌سازی و تخصیص اختصاصی ۵۰ گیگابایت به مسیر Downloads (/config)...")
               img_path = Path("/var/tmp/runtime_allocated_disk.img")
               run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
               run_cmd(["rm", "-f", str(img_path)], use_sudo=True, check=False)
@@ -172,7 +171,7 @@ jobs:
                   "config_dir": str(config_dir),
               }
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
-              log("✅", "پایان مرحله ۱", "محیط پردازشی و فضای کاری با موفقیت آماده شدند.")
+              log("✅", "پایان مرحله ۱", "اسکن هارد انجام شد و ۵۰ گیگابایت فضا روی مسیر Downloads اختصاص یافت.")
               return 0
 
           if __name__ == "__main__":
@@ -187,11 +186,11 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - اجرای سرویس پردازشی، مدیریت تونل و استریم زنده لاگ‌ها
+      - name: 🚀 مرحله ۲ از ۲ - راه‌اندازی سرویس، اتصال امن و نظارت هوشمند (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
-              echo "🧹 عملیات پاک‌سازی با موفقیت انجام شد و نیازی به اجرای مرحله دوم نیست."
+              echo "🧹 عملیات پاک‌سازی کامل با موفقیت انجام شد."
               exit 0
           fi
 
@@ -223,6 +222,7 @@ jobs:
           DISK_MOUNT_DIR = Path("/tmp/runtime_disk_mnt")
           STATE_FILE = Path("/tmp/runtime_state.json")
           SCRIPT_PATH = Path("/tmp/step2_launch.py")
+          FALLBACK_RUNTIME_IMAGE = "lscr.io/linuxserver/webtop:ubuntu-xfce"
 
           stop_event = threading.Event()
           reveal_tunnel_url_event = threading.Event()
@@ -274,7 +274,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "راه‌اندازی سرویس", "در حال راه‌اندازی کانتینر ایزوله با دسترسی کامل به هارد و پوشه دانلودها...")
+              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -442,9 +442,8 @@ jobs:
                   print("  👤 نام کاربری             : root", flush=True)
                   print(f"  🔐 رمز عبور               : {password}", flush=True)
                   print("  📂 پوشه مخزن پروژه        : /workspace", flush=True)
+                  print(f"  📁 پوشه دانلودها و تنظیمات : /config (دارای ۵۰ گیگابایت فضای اختصاصی)", flush=True)
                   print(f"  📁 کل هارد میزبان          : {HOST_MOUNT_PATH}", flush=True)
-                  print(f"  📁 پوشه دانلودها و کاربری : {HOST_HOME_PATH}", flush=True)
-                  print(f"  💾 دیسک مجازی تخصیص‌یافته  : {state_data['alloc_gb']} GB", flush=True)
                   print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق)", flush=True)
                   print("═" * 74 + "\n", flush=True)
 

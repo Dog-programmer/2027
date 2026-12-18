@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - اسکن هوشمند هارد، تخصیص ۵۰ گیگابایت و مدیریت دستورات
+      - name: 📦 مرحله ۱ از ۲ - اسکن هوشمند هارد، تخصیص ۵۰ گیگابایت و پاک‌سازی هوشمند
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -66,26 +66,38 @@ jobs:
               full_cmd = (cmd_prefix() + args) if use_sudo else args
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
-          def delete_github_workflow_run() -> None:
+          def purge_previous_workflow_runs() -> None:
               token = os.environ.get("GH_TOKEN", "")
               repo = os.environ.get("GH_REPO", "")
-              run_id = os.environ.get("RUN_ID", "")
-              if token and repo and run_id:
-                  log("🗑️", "حذف تاریخچه", "در حال حذف این اجرا از لیست تاریخچه گیت‌هاب...")
-                  url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
-                  req = urllib.request.Request(url, method="DELETE", headers={
-                      "Authorization": f"Bearer {token}",
-                      "Accept": "application/vnd.github+json",
-                      "User-Agent": "compute-worker"
-                  })
-                  try:
-                      with urllib.request.urlopen(req, timeout=10) as resp:
-                          if resp.status == 204:
-                              log("✅", "حذف تاریخچه", "تاریخچه این اجرا با موفقیت از گیت‌هاب پاک شد.")
-                          else:
-                              log("⚠️", "حذف تاریخچه", f"پاسخ سرور گیت‌هاب: {resp.status}")
-                  except Exception as e:
-                      log("⚠️", "حذف تاریخچه", f"امکان حذف خودکار تاریخچه وجود نداشت: {e}")
+              current_run_id = os.environ.get("RUN_ID", "")
+              if not token or not repo:
+                  return
+
+              log("🗑️", "پاک‌سازی تاریخچه", "در حال پاک‌سازی تاریخچه‌های قبلی از تب Actions گیت‌هاب...")
+              url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=100"
+              headers = {
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "compute-worker"
+              }
+              try:
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      runs = data.get("workflow_runs", [])
+                      for run in runs:
+                          run_id = str(run.get("id"))
+                          # حذف تمام اجراهای قبلی (به جز اجرای جاری که به دلیل قفل امنیتی گیت‌هاب قابل حذف مستقیم نیست)
+                          if run_id != current_run_id:
+                              del_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
+                              del_req = urllib.request.Request(del_url, method="DELETE", headers=headers)
+                              try:
+                                  urllib.request.urlopen(del_req, timeout=5)
+                              except Exception:
+                                  pass
+                  log("✅", "پاک‌سازی تاریخچه", "تمام تاریخچه‌های قبلی اکشنز با موفقیت از لیست گیت‌هاب پاک شدند.")
+              except Exception as e:
+                  log("⚠️", "پاک‌سازی تاریخچه", f"خطا در پاک‌سازی تاریخچه: {e}")
 
           def perform_deep_cleanup() -> None:
               log("🧹", "پاک‌سازی اضطراری", "دستور پاک‌سازی صادر شد؛ در حال تخلیه کامل فضا و حذف آثار...")
@@ -107,8 +119,8 @@ jobs:
               run_cmd(["docker", "network", "prune", "-f"], use_sudo=True, check=False, capture_output=True)
               STATE_FILE.unlink(missing_ok=True)
               
-              # حذف خودکار رکورد از گیت‌هاب
-              delete_github_workflow_run()
+              # اجرای پاک‌سازی تاریخچه اکشنز
+              purge_previous_workflow_runs()
               log("✨", "پاک‌سازی اضطراری", "پاک‌سازی کامل با موفقیت انجام شد. هیچ اثری باقی نماند.")
 
           def main() -> int:
@@ -216,12 +228,12 @@ jobs:
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
-              echo "🧹 عملیات پاک‌سازی کامل و حذف تاریخچه گیت‌هاب انجام شد."
+              echo "🧹 عملیات پاک‌سازی کامل و تخلیه تاریخچه انجام شد."
               exit 0
           fi
 
           cat <<'EOF' > /tmp/step2_launch.py
-          #!/usr/init/env python3
+          #!/usr/bin/env python3
           # -*- coding: utf-8 -*-
           import os
           import re

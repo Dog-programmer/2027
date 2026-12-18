@@ -384,20 +384,23 @@ jobs:
                   except Exception:
                       pass
 
-              run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True, timeout=5)
+              run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True, timeout=10)
 
               if DISK_MOUNT_DIR.exists():
-                  run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True, timeout=4)
+                  run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True, timeout=8)
                   run_cmd(["rmdir", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
 
               disk_img = state_data.get("disk_img")
               if disk_img:
-                  loop_res = run_cmd(["losetup", "-j", disk_img], use_sudo=True, check=False, capture_output=True, timeout=3)
-                  for line in loop_res.stdout.splitlines():
-                      dev = line.split(":", 1)[0].strip()
-                      if dev:
-                          run_cmd(["losetup", "-d", dev], use_sudo=True, check=False, capture_output=True)
-                  run_cmd(["rm", "-f", disk_img], use_sudo=True, check=False, capture_output=True)
+                  try:
+                      loop_res = run_cmd(["losetup", "-j", disk_img], use_sudo=True, check=False, capture_output=True, timeout=5)
+                      for line in loop_res.stdout.splitlines():
+                          dev = line.split(":", 1)[0].strip()
+                          if dev:
+                              run_cmd(["losetup", "-d", dev], use_sudo=True, check=False, capture_output=True)
+                      Path(disk_img).unlink(missing_ok=True)
+                  except Exception:
+                      pass
 
               image_name = state_data.get("image_name", FALLBACK_RUNTIME_IMAGE)
               for cmd in (
@@ -406,10 +409,16 @@ jobs:
                   ["docker", "volume", "prune", "-f"],
                   ["docker", "network", "prune", "-f"],
               ):
-                  run_cmd(cmd, use_sudo=True, check=False, capture_output=True, timeout=4)
+                  try:
+                      run_cmd(cmd, use_sudo=True, check=False, capture_output=True, timeout=20)
+                  except Exception:
+                      pass
 
               for f in (STATE_FILE, SCRIPT_PATH):
-                  f.unlink(missing_ok=True)
+                  try:
+                      f.unlink(missing_ok=True)
+                  except Exception:
+                      pass
 
               log("✨", "پاک‌سازی کامل", "پاک‌سازی کامل با موفقیت انجام شد؛ هیچ اثری روی هاست باقی نماند.")
 

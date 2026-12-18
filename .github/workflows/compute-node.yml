@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   compute-worker:
@@ -22,7 +23,7 @@ jobs:
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - اسکن هوشمند هارد، تخصیص ۵۰ گیگابایت و آماده‌سازی سیستم
+      - name: 📦 مرحله ۱ از ۲ - اسکن هوشمند هارد، تخصیص ۵۰ گیگابایت و مدیریت دستورات
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -30,6 +31,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_SERVER: ${{ github.server_url }}
           WORKSPACE_DIR: ${{ github.workspace }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           cat <<'EOF' > /tmp/step1_prepare.py
           #!/usr/bin/env python3
@@ -64,6 +66,27 @@ jobs:
               full_cmd = (cmd_prefix() + args) if use_sudo else args
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
+          def delete_github_workflow_run() -> None:
+              token = os.environ.get("GH_TOKEN", "")
+              repo = os.environ.get("GH_REPO", "")
+              run_id = os.environ.get("RUN_ID", "")
+              if token and repo and run_id:
+                  log("🗑️", "حذف تاریخچه", "در حال حذف این اجرا از لیست تاریخچه گیت‌هاب...")
+                  url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
+                  req = urllib.request.Request(url, method="DELETE", headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "User-Agent": "compute-worker"
+                  })
+                  try:
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          if resp.status == 204:
+                              log("✅", "حذف تاریخچه", "تاریخچه این اجرا با موفقیت از گیت‌هاب پاک شد.")
+                          else:
+                              log("⚠️", "حذف تاریخچه", f"پاسخ سرور گیت‌هاب: {resp.status}")
+                  except Exception as e:
+                      log("⚠️", "حذف تاریخچه", f"امکان حذف خودکار تاریخچه وجود نداشت: {e}")
+
           def perform_deep_cleanup() -> None:
               log("🧹", "پاک‌سازی اضطراری", "دستور پاک‌سازی صادر شد؛ در حال تخلیه کامل فضا و حذف آثار...")
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
@@ -83,6 +106,9 @@ jobs:
               run_cmd(["docker", "volume", "prune", "-f"], use_sudo=True, check=False, capture_output=True)
               run_cmd(["docker", "network", "prune", "-f"], use_sudo=True, check=False, capture_output=True)
               STATE_FILE.unlink(missing_ok=True)
+              
+              # حذف خودکار رکورد از گیت‌هاب
+              delete_github_workflow_run()
               log("✨", "پاک‌سازی اضطراری", "پاک‌سازی کامل با موفقیت انجام شد. هیچ اثری باقی نماند.")
 
           def main() -> int:
@@ -112,8 +138,8 @@ jobs:
 
               run_cmd(["chown", "-R", "1000:1000", str(ws)], use_sudo=True, check=False, capture_output=True)
 
-              log("⚡", "بهینه‌سازی شبکه", "تنظیم پارامترهای ارتباطی شبکه میزبان...")
-              for param in ("net.core.rmem_max=16777216", "net.core.wmem_max=16777216"):
+              log("⚡", "بهینه‌سازی شبکه", "تنظیم پارامترهای ارتباطی تطبیقی شبکه...")
+              for param in ("net.core.rmem_max=16777216", "net.core.wmem_max=16777216", "net.ipv4.tcp_congestion_control=bbr"):
                   run_cmd(["sysctl", "-w", param], use_sudo=True, check=False, capture_output=True)
 
               log("🐳", "محیط اجرا", "بررسی موتور اجرای کانتینر و پکیج‌ها...")
@@ -190,12 +216,12 @@ jobs:
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
-              echo "🧹 عملیات پاک‌سازی کامل با موفقیت انجام شد."
+              echo "🧹 عملیات پاک‌سازی کامل و حذف تاریخچه گیت‌هاب انجام شد."
               exit 0
           fi
 
           cat <<'EOF' > /tmp/step2_launch.py
-          #!/usr/bin/env python3
+          #!/usr/init/env python3
           # -*- coding: utf-8 -*-
           import os
           import re
@@ -274,7 +300,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله...")
+              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله با الگوریتم پایدار...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -333,7 +359,7 @@ jobs:
 
           def start_cloudflared() -> str:
               global cloudflared_proc
-              log("🌐", "تونل امن", f"برقراری ارتباط امن به پورت {SERVICE_PORT}...")
+              log("🌐", "تونل امن", f"برقراری ارتباط امن تطبیقی به پورت {SERVICE_PORT}...")
               cloudflared_proc = subprocess.Popen(
                   ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,

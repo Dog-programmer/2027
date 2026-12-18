@@ -1,0 +1,807 @@
+name: 🖥️ دسکتاپ ابری اوبونتو (نسخه نهایی ۲ مرحله‌ای)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webtop-session:
+    name: 🚀 نشست ۳ ساعته اوبونتو (Webtop + Cloudflared)
+    runs-on: ubuntu-latest
+    timeout-minutes: 188
+
+    steps:
+      - name: 📦 مرحله ۱ از ۲ - نصب پیش‌نیازها، دریافت مخزن و آماده‌سازی فضا
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_SERVER: ${{ github.server_url }}
+          WORKSPACE_DIR: ${{ github.workspace }}
+        run: |
+          cat <<'EOF' > /tmp/step1_prepare.py
+          #!/usr/bin/env python3
+          # -*- coding: utf-8 -*-
+          import os
+          import sys
+          import json
+          import time
+          import base64
+          import shutil
+          import signal
+          import subprocess
+          import urllib.request
+          from pathlib import Path
+
+          WEBTOP_REPO_API = "https://api.github.com/repos/linuxserver/docker-webtop/releases?per_page=30"
+          CLOUDFLARED_REPO_API = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+          FALLBACK_WEBTOP_IMAGE = "lscr.io/linuxserver/webtop:ubuntu-xfce"
+          TEMP_DEB_PATH = Path("/tmp/cloudflared.deb")
+          DISK_MOUNT_DIR = Path("/tmp/webtop_disk_mnt")
+          STATE_FILE = Path("/tmp/webtop_state.json")
+
+          cancelled = False
+
+
+          def log(icon: str, section: str, msg: str) -> None:
+              ts = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+              print(f"[{ts} UTC] {icon} [{section}] {msg}", flush=True)
+
+
+          def cmd_prefix() -> list[str]:
+              return [] if os.geteuid() == 0 else ["sudo"]
+
+
+          def run_cmd(
+              args: list[str],
+              use_sudo: bool = False,
+              check: bool = True,
+              capture_output: bool = False,
+          ) -> subprocess.CompletedProcess:
+              full_cmd = (cmd_prefix() + args) if use_sudo else args
+              return subprocess.run(
+                  full_cmd,
+                  check=check,
+                  text=True,
+                  capture_output=capture_output,
+              )
+
+
+          def handle_signal(signum, _frame) -> None:
+              global cancelled
+              cancelled = True
+              log("🛑", "توقف", f"سیگنال {signal.Signals(signum).name} دریافت شد.")
+              sys.exit(0)
+
+
+          def fetch_json(url: str, timeout: int = 10) -> dict | list:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "User-Agent": "webtop-orchestrator",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=timeout) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+
+          def checkout_project_repo() -> str:
+              ws = Path(os.environ.get("WORKSPACE_DIR", "/tmp/project_repo"))
+              ws.mkdir(parents=True, exist_ok=True)
+              repo = os.environ.get("GH_REPO", "")
+              server = os.environ.get("GH_SERVER", "https://github.com")
+              token = os.environ.get("GH_TOKEN", "")
+
+              if repo and not (ws / ".git").exists():
+                  log("📂", "دریافت مخزن", f"در حال دریافت فایل‌های مخزن {repo} در {ws}...")
+                  repo_url = f"{server.rstrip('/')}/{repo}.git"
+                  git_args = ["git"]
+                  if token:
+                      auth = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
+                      git_args += ["-c", f"http.{server.rstrip('/')}/.extraheader=AUTHORIZATION: basic {auth}"]
+                  git_args += ["clone", "--depth=1", repo_url, str(ws)]
+                  res = run_cmd(git_args, check=False, capture_output=True)
+                  if res.returncode == 0:
+                      log("✅", "دریافت مخزن", "مخزن پروژه با موفقیت دریافت شد و در /workspace در دسترس است.")
+                  else:
+                      log("⚠️", "دریافت مخزن", "عدم امکان کلون خودکار مخزن؛ پوشه /workspace به‌صورت خالی مانت می‌شود.")
+              else:
+                  log("✅", "دریافت مخزن", f"مسیر مخزن آماده است: {ws}")
+
+              run_cmd(["chown", "-R", "1000:1000", str(ws)], use_sudo=True, check=False, capture_output=True)
+              return str(ws)
+
+
+          def tune_host_network() -> None:
+              log("⚡", "تنظیم شبکه", "در حال بهینه‌سازی بافرهای هسته لینوکس روی کارت شبکه اصلی...")
+              for param in (
+                  "net.core.rmem_max=16777216",
+                  "net.core.wmem_max=16777216",
+                  "net.ipv4.tcp_rmem=4096 87380 16777216",
+                  "net.ipv4.tcp_wmem=4096 65536 16777216",
+              ):
+                  run_cmd(["sysctl", "-w", param], use_sudo=True, check=False, capture_output=True)
+
+
+          def ensure_docker() -> None:
+              log("🐳", "پیش‌نیاز Docker", "در حال بررسی و راه‌اندازی Docker...")
+              if shutil.which("docker") is None:
+                  run_cmd(["apt-get", "update", "-y"], use_sudo=True)
+                  run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True)
+
+              if run_cmd(["docker", "info"], use_sudo=True, check=False, capture_output=True).returncode != 0:
+                  run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False)
+                  run_cmd(["service", "docker", "start"], use_sudo=True, check=False)
+                  for _ in range(15):
+                      if run_cmd(["docker", "info"], use_sudo=True, check=False, capture_output=True).returncode == 0:
+                          break
+                      time.sleep(2)
+                  else:
+                      raise RuntimeError("سرویس Docker راه‌اندازی نشد.")
+
+              ver = run_cmd(["docker", "--version"], use_sudo=True, capture_output=True)
+              log("✅", "پیش‌نیاز Docker", ver.stdout.strip())
+
+
+          def ensure_latest_cloudflared() -> None:
+              log("☁️", "پیش‌نیاز Cloudflared", "در حال دریافت آخرین نسخه رسمی از cloudflare/cloudflared/releases...")
+              arch_res = run_cmd(["dpkg", "--print-architecture"], capture_output=True)
+              arch = arch_res.stdout.strip() or "amd64"
+              expected_asset = f"cloudflared-linux-{arch}.deb"
+              download_url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/{expected_asset}"
+              latest_tag = "latest"
+
+              try:
+                  release_data = fetch_json(CLOUDFLARED_REPO_API, timeout=10)
+                  if isinstance(release_data, dict):
+                      latest_tag = release_data.get("tag_name", "latest")
+                      for asset in release_data.get("assets", []):
+                          if asset.get("name") == expected_asset:
+                              download_url = asset.get("browser_download_url", download_url)
+                              break
+                  log("🆕", "پیش‌نیاز Cloudflared", f"آخرین نسخه رسمی یافت‌شده: {latest_tag}")
+              except Exception as exc:
+                  log("⚠️", "پیش‌نیاز Cloudflared", f"خطا در استعلام API ({exc})؛ استفاده از لینک latest...")
+
+              need_install = shutil.which("cloudflared") is None
+              if not need_install and latest_tag != "latest":
+                  cur_ver = run_cmd(["cloudflared", "--version"], check=False, capture_output=True)
+                  if latest_tag not in cur_ver.stdout:
+                      need_install = True
+
+              if need_install:
+                  log("⬇️", "پیش‌نیاز Cloudflared", f"دانلود و نصب از: {download_url}")
+                  urllib.request.urlretrieve(download_url, TEMP_DEB_PATH)
+                  res = run_cmd(["dpkg", "-i", str(TEMP_DEB_PATH)], use_sudo=True, check=False)
+                  if res.returncode != 0:
+                      run_cmd(["apt-get", "update", "-y"], use_sudo=True)
+                      run_cmd(["apt-get", "install", "-f", "-y"], use_sudo=True)
+                  TEMP_DEB_PATH.unlink(missing_ok=True)
+
+              ver = run_cmd(["cloudflared", "--version"], capture_output=True)
+              log("✅", "پیش‌نیاز Cloudflared", ver.stdout.strip())
+
+
+          def resolve_and_pull_webtop() -> str:
+              candidate = FALLBACK_WEBTOP_IMAGE
+              try:
+                  releases = fetch_json(WEBTOP_REPO_API, timeout=10)
+                  if isinstance(releases, list):
+                      for rel in releases:
+                          tag = rel.get("tag_name", "")
+                          if tag.startswith("ubuntu-xfce-") and not rel.get("draft", False) and not rel.get("prerelease", False):
+                              candidate = f"lscr.io/linuxserver/webtop:{tag}"
+                              break
+              except Exception:
+                  pass
+
+              images_to_try = [candidate]
+              if candidate != FALLBACK_WEBTOP_IMAGE:
+                  images_to_try.append(FALLBACK_WEBTOP_IMAGE)
+
+              for img in images_to_try:
+                  for attempt in range(1, 6):
+                      log("⬇️", "ایمیج اوبونتو", f"دانلود {img} (تلاش {attempt} از 5)...")
+                      res = run_cmd(["docker", "pull", img], use_sudo=True, check=False)
+                      if res.returncode == 0:
+                          log("✅", "ایمیج اوبونتو", f"ایمیج {img} با موفقیت آماده شد.")
+                          return img
+                      time.sleep(attempt * 5)
+
+              raise RuntimeError("دانلود ایمیج Ubuntu XFCE با شکست مواجه شد.")
+
+
+          def prepare_storage() -> tuple[int, str, str]:
+              sdk_paths = [
+                  "/usr/local/lib/android",
+                  "/usr/share/dotnet",
+                  "/opt/ghc",
+                  "/opt/hostedtoolcache",
+                  "/usr/local/.ghcup",
+                  "/usr/local/share/boost",
+              ]
+              existing = [p for p in sdk_paths if Path(p).exists()]
+              if existing:
+                  log("🧹", "آزادسازی دیسک", "در حال حذف SDKهای بلااستفاده رانر...")
+                  run_cmd(["rm", "-rf"] + existing, use_sudo=True, check=False, capture_output=True)
+
+              df_res = run_cmd(
+                  ["df", "-B1", "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay"],
+                  capture_output=True,
+              )
+              best_mount = "/"
+              best_avail = 0
+              seen_devs: set[str] = set()
+              for line in df_res.stdout.splitlines()[1:]:
+                  parts = line.split()
+                  if len(parts) < 6:
+                      continue
+                  dev, _tot, _used, avail_s, _pct, mnt = parts[:6]
+                  if any(mnt == p or mnt.startswith(p + "/") for p in ("/boot", "/snap", "/sys", "/proc", "/dev", "/run")):
+                      continue
+                  if dev in seen_devs:
+                      continue
+                  seen_devs.add(dev)
+                  try:
+                      avail = int(avail_s)
+                  except ValueError:
+                      continue
+                  probe = Path("/var/tmp") if mnt == "/" else Path(mnt)
+                  if probe.exists() and run_cmd(["test", "-w", str(probe)], use_sudo=True, check=False).returncode == 0:
+                      if avail > best_avail:
+                          best_avail = avail
+                          best_mount = mnt
+
+              avail_gb = best_avail / (1024 ** 3)
+              alloc_gb = 50 if avail_gb > 50.0 else 10
+              log("💾", "تخصیص هارد", f"فضای آزاد «{best_mount}»: {avail_gb:.2f} GiB -> تخصیص دیسک {alloc_gb} GB")
+
+              base_dir = Path("/var/tmp") if best_mount == "/" else Path(best_mount)
+              img_path = base_dir / "webtop_allocated_disk.img"
+
+              run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
+              run_cmd(["rm", "-f", str(img_path)], use_sudo=True, check=False)
+
+              run_cmd(["truncate", "-s", f"{alloc_gb}G", str(img_path)], use_sudo=True)
+              run_cmd(["mkfs.ext4", "-F", "-q", "-L", "webtop_data", str(img_path)], use_sudo=True)
+              run_cmd(["mkdir", "-p", str(DISK_MOUNT_DIR)], use_sudo=True)
+              run_cmd(["mount", "-o", "loop", str(img_path), str(DISK_MOUNT_DIR)], use_sudo=True)
+
+              config_dir = DISK_MOUNT_DIR / "config"
+              run_cmd(["mkdir", "-p", str(config_dir)], use_sudo=True)
+              run_cmd(["chown", "-R", "1000:1000", str(config_dir)], use_sudo=True)
+
+              return alloc_gb, str(img_path), str(config_dir)
+
+
+          def main() -> int:
+              signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+
+              workspace = checkout_project_repo()
+              tune_host_network()
+              ensure_docker()
+              ensure_latest_cloudflared()
+              image_name = resolve_and_pull_webtop()
+              alloc_gb, disk_img, config_dir = prepare_storage()
+
+              state = {
+                  "workspace_dir": workspace,
+                  "image_name": image_name,
+                  "alloc_gb": alloc_gb,
+                  "disk_img": disk_img,
+                  "config_dir": config_dir,
+              }
+              STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+              Path("/tmp/step1_prepare.py").unlink(missing_ok=True)
+              log("✅", "پایان مرحله ۱", "تمام پیش‌نیازها، مخزن و فضای دیسک با موفقیت آماده شدند.")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          EOF
+          export PYTHONIOENCODING=utf-8
+          exec python3 -u /tmp/step1_prepare.py
+
+      - name: 🚀 مرحله ۲ از ۲ - راه‌اندازی، اطلاعات ورود و لاگ زنده (۳ ساعت)
+        shell: bash
+        run: |
+          cat <<'EOF' > /tmp/step2_launch.py
+          #!/usr/bin/env python3
+          # -*- coding: utf-8 -*-
+          import os
+          import re
+          import ssl
+          import sys
+          import json
+          import time
+          import base64
+          import signal
+          import string
+          import secrets
+          import threading
+          import subprocess
+          import urllib.request
+          import urllib.error
+          from urllib.parse import urlparse
+          from pathlib import Path
+
+          SESSION_DURATION = 10800  # دقیقاً ۳ ساعت (۱۰۸۰۰ ثانیه)
+          CONTAINER_NAME = "webtop-ubuntu-xfce"
+          WEBTOP_HTTPS_PORT = 3001
+          HOST_MOUNT_PATH = "/mnt/host_root"
+          DISK_MOUNT_DIR = Path("/tmp/webtop_disk_mnt")
+          STATE_FILE = Path("/tmp/webtop_state.json")
+          SCRIPT_PATH = Path("/tmp/step2_launch.py")
+
+          stop_event = threading.Event()
+          reveal_tunnel_url_event = threading.Event()
+          cleanup_lock = threading.Lock()
+          cleaned_up = False
+          cloudflared_proc = None
+          docker_logs_proc = None
+          state_data: dict = {}
+
+
+          def log(icon: str, section: str, msg: str) -> None:
+              ts = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
+              print(f"[{ts} UTC] {icon} [{section}] {msg}", flush=True)
+
+
+          def cmd_prefix() -> list[str]:
+              return [] if os.geteuid() == 0 else ["sudo"]
+
+
+          def run_cmd(
+              args: list[str],
+              use_sudo: bool = False,
+              check: bool = True,
+              capture_output: bool = False,
+              timeout: int | None = None,
+          ) -> subprocess.CompletedProcess:
+              full_cmd = (cmd_prefix() + args) if use_sudo else args
+              return subprocess.run(
+                  full_cmd,
+                  check=check,
+                  text=True,
+                  capture_output=capture_output,
+                  timeout=timeout,
+              )
+
+
+          def handle_signal(signum, _frame) -> None:
+              sig_name = signal.Signals(signum).name
+              log("🛑", "سیگنال توقف", f"سیگنال {sig_name} دریافت شد؛ شروع پاک‌سازی و خروج تمیز...")
+              stop_event.set()
+
+
+          def basic_auth_header(username: str, password: str) -> dict[str, str]:
+              token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+              return {"Authorization": f"Basic {token}"}
+
+
+          def generate_password(length: int = 20) -> str:
+              return "".join(secrets.choice(string.ascii_lowercase) for _ in range(length))
+
+
+          def is_container_running() -> bool:
+              res = run_cmd(
+                  ["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=5,
+              )
+              return res.returncode == 0 and res.stdout.strip().lower() == "true"
+
+
+          def get_live_desktop_procs() -> dict[str, list[str]]:
+              res = run_cmd(
+                  ["docker", "exec", CONTAINER_NAME, "ps", "-eo", "pid=,stat=,comm="],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=5,
+              )
+              found: dict[str, list[str]] = {}
+              if res.returncode != 0:
+                  return found
+              targets = {"xfce4-session", "xfce4-panel", "xfwm4", "xfdesktop", "xfsettingsd"}
+              for line in res.stdout.splitlines():
+                  parts = line.split(None, 2)
+                  if len(parts) < 3:
+                      continue
+                  pid, stat, comm = parts[0], parts[1], parts[2].strip()
+                  if not stat.startswith("Z") and comm in targets:
+                      found.setdefault(comm, []).append(f"{pid}({stat})")
+              return found
+
+
+          def is_desktop_gui_alive(procs: dict[str, list[str]]) -> bool:
+              return ("xfwm4" in procs or "xfce4-session" in procs) and (
+                  "xfce4-panel" in procs or "xfdesktop" in procs
+              )
+
+
+          def start_docker_log_streamer() -> None:
+              global docker_logs_proc
+              docker_logs_proc = subprocess.Popen(
+                  cmd_prefix() + ["docker", "logs", "-f", "--tail=all", CONTAINER_NAME],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  bufsize=1,
+                  start_new_session=True,
+              )
+
+              def _stream() -> None:
+                  assert docker_logs_proc is not None and docker_logs_proc.stdout is not None
+                  for raw in docker_logs_proc.stdout:
+                      line = raw.rstrip("\r\n")
+                      if line:
+                          log("🐳", "کانتینر-اوبونتو", line)
+
+              threading.Thread(target=_stream, daemon=True).start()
+
+
+          def diagnose_and_recover_xfce() -> None:
+              launch_cmd = (
+                  "export DISPLAY=:1 HOME=/config XDG_RUNTIME_DIR=/config/.XDG "
+                  "XDG_CONFIG_HOME=/config/.config DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus; "
+                  "mkdir -p /config/.config /config/.cache; "
+                  "nohup xfwm4 --display=:1 >/dev/null 2>&1 & "
+                  "nohup xfsettingsd --display=:1 >/dev/null 2>&1 & "
+                  "nohup xfce4-panel >/dev/null 2>&1 & "
+                  "nohup xfdesktop >/dev/null 2>&1 &"
+              )
+              run_cmd(
+                  ["docker", "exec", "-u", "abc", CONTAINER_NAME, "bash", "-c", launch_cmd],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=10,
+              )
+
+
+          def log_system_snapshot() -> None:
+              log("💻", "وضعیت سیستم", "══════════ مشخصات زنده سیستم میزبان و کانتینر ══════════")
+              for label, cmd in (
+                  ("میزبان (CPU/RAM)", ["bash", "-c", "echo \"CPU: $(nproc) | $(free -h | awk '/Mem:/ {print \"RAM: \"$2}')\""]),
+                  ("کارت شبکه اصلی", ["bash", "-c", "ip -br addr | tr '\n' ' '"]),
+              ):
+                  res = run_cmd(cmd, check=False, capture_output=True)
+                  if res.stdout.strip():
+                      log("ℹ️", "وضعیت سیستم", f"{label}: {res.stdout.strip()}")
+
+              guest = run_cmd(
+                  [
+                      "docker", "exec", CONTAINER_NAME, "sh", "-c",
+                      "grep -m1 PRETTY_NAME /etc/os-release; df -h /config /workspace /mnt/host_root | tail -n +2",
+                  ],
+                  use_sudo=True,
+                  check=False,
+                  capture_output=True,
+                  timeout=8,
+              )
+              for line in guest.stdout.splitlines():
+                  if line.strip():
+                      log("🐧", "سیستم‌عامل کانتینر", line)
+
+
+          def start_webtop_and_wait_ready(password: str) -> None:
+              image_name = state_data["image_name"]
+              config_dir = state_data["config_dir"]
+              workspace_dir = state_data["workspace_dir"]
+
+              run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
+
+              log("🚀", "راه‌اندازی", "در حال اجرای کانتینر ایزوله اوبونتو با دسترسی مخزن (/workspace) و سقف لاگ 5MB...")
+              docker_args = [
+                  "docker", "run", "-d",
+                  "--name", CONTAINER_NAME,
+                  "--network", "host",
+                  "--shm-size=2gb",
+                  "--ulimit", "nofile=65536:65536",
+                  "--log-opt", "max-size=5m",
+                  "--log-opt", "max-file=1",
+                  "--security-opt", "seccomp=unconfined",
+                  "--security-opt", "apparmor=unconfined",
+                  "-e", "PUID=1000",
+                  "-e", "PGID=1000",
+                  "-e", "TZ=Etc/UTC",
+                  "-e", "CUSTOM_USER=root",
+                  "-e", f"PASSWORD={password}",
+                  "-e", "SELKIES_APP_LOGS=true",
+                  "-v", f"{config_dir}:/config",
+                  "-v", f"{workspace_dir}:/workspace",
+                  "-v", f"/:{HOST_MOUNT_PATH}",
+                  image_name,
+              ]
+              run_cmd(docker_args, use_sudo=True)
+              start_docker_log_streamer()
+
+              local_https_url = f"https://127.0.0.1:{WEBTOP_HTTPS_PORT}/"
+              local_health_url = f"https://127.0.0.1:{WEBTOP_HTTPS_PORT}/api/health"
+              headers = basic_auth_header("root", password)
+              insecure_ssl = ssl._create_unverified_context()
+
+              time.sleep(8)
+              deadline = time.monotonic() + 180
+              stable_gui = 0
+              recovered = False
+              https_ready = False
+
+              while time.monotonic() < deadline:
+                  if stop_event.is_set():
+                      return
+                  if not is_container_running():
+                      raise RuntimeError("کانتینر اوبونتو متوقف شد.")
+
+                  procs = get_live_desktop_procs()
+                  if is_desktop_gui_alive(procs):
+                      stable_gui += 1
+                      log("🖥️", "تایید دسکتاپ", f"پایداری محیط گرافیکی ({stable_gui}/4) تایید شد.")
+                  else:
+                      stable_gui = 0
+                      if not recovered and time.monotonic() > (deadline - 155):
+                          recovered = True
+                          diagnose_and_recover_xfce()
+
+                  if stable_gui >= 4:
+                      try:
+                          health_ok = True
+                          try:
+                              with urllib.request.urlopen(
+                                  urllib.request.Request(local_health_url, method="GET"),
+                                  timeout=3,
+                                  context=insecure_ssl,
+                              ) as hr:
+                                  if hr.status != 200:
+                                      health_ok = False
+                          except urllib.error.HTTPError as he:
+                              if he.code >= 500:
+                                  health_ok = False
+
+                          if health_ok:
+                              req = urllib.request.Request(local_https_url, headers=headers, method="GET")
+                              with urllib.request.urlopen(req, timeout=4, context=insecure_ssl) as resp:
+                                  if resp.status == 200 and len(resp.read(2048).strip()) > 0:
+                                      https_ready = True
+                                      break
+                      except Exception:
+                          pass
+                  time.sleep(2)
+
+              if not (stable_gui >= 4 and https_ready):
+                  raise RuntimeError("محیط دسکتاپ اوبونتو یا پورت HTTPS 3001 آماده نشد.")
+
+              log_system_snapshot()
+
+
+          def start_cloudflared() -> str:
+              global cloudflared_proc
+              log("🌐", "راه‌اندازی تونل", f"در حال اتصال Cloudflared به https://127.0.0.1:{WEBTOP_HTTPS_PORT}...")
+              cloudflared_proc = subprocess.Popen(
+                  [
+                      "cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify",
+                      "--url", f"https://127.0.0.1:{WEBTOP_HTTPS_PORT}",
+                  ],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  bufsize=1,
+                  start_new_session=True,
+              )
+
+              url_holder: list[str] = []
+              url_found = threading.Event()
+              conn_ready = threading.Event()
+              pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+              def _reader() -> None:
+                  assert cloudflared_proc is not None and cloudflared_proc.stdout is not None
+                  for raw in cloudflared_proc.stdout:
+                      line = raw.rstrip("\r\n")
+                      m = pattern.search(line)
+                      if m and not url_found.is_set():
+                          url_holder.append(m.group(0))
+                          url_found.set()
+                      if "Registered tunnel connection" in line:
+                          conn_ready.set()
+                      if line.strip():
+                          if not reveal_tunnel_url_event.is_set():
+                              log("☁️", "تونل-کلودفلر", pattern.sub("https://[در-حال-تایید]", line))
+                          else:
+                              log("☁️", "تونل-کلودفلر", line)
+
+              threading.Thread(target=_reader, daemon=True).start()
+              if not url_found.wait(timeout=60):
+                  raise RuntimeError("لینک تونل Cloudflare دریافت نشد.")
+              if not conn_ready.wait(timeout=45):
+                  raise RuntimeError("اتصال به سرور لبه Cloudflare ثبت نشد.")
+              return url_holder[0]
+
+
+          def verify_tunnel_end_to_end(tunnel_url: str, password: str) -> None:
+              hostname = urlparse(tunnel_url).hostname
+              if not hostname:
+                  raise RuntimeError("آدرس تونل نامعتبر است.")
+
+              doh_url = f"https://1.1.1.1/dns-query?name={hostname}&type=A"
+              dns_deadline = time.monotonic() + 90
+              while time.monotonic() < dns_deadline:
+                  if stop_event.is_set():
+                      return
+                  try:
+                      req = urllib.request.Request(doh_url, headers={"Accept": "application/dns-json"})
+                      with urllib.request.urlopen(req, timeout=5) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                          if data.get("Status") == 0 and data.get("Answer"):
+                              break
+                  except Exception:
+                      pass
+                  time.sleep(3)
+              else:
+                  raise RuntimeError("انتشار DNS تونل با خطا مواجه شد.")
+
+              time.sleep(3)
+              headers = basic_auth_header("root", password)
+              e2e_deadline = time.monotonic() + 120
+              ok_count = 0
+              while time.monotonic() < e2e_deadline:
+                  if stop_event.is_set():
+                      return
+                  try:
+                      req = urllib.request.Request(f"{tunnel_url}/", headers=headers, method="GET")
+                      with urllib.request.urlopen(req, timeout=8) as resp:
+                          if resp.status == 200 and len(resp.read(2048).strip()) > 0:
+                              ok_count += 1
+                              log("✅", "تست سرتاسری", f"تایید دسترسی HTTPS از اینترنت ({ok_count}/2)")
+                              if ok_count >= 2:
+                                  return
+                          else:
+                              ok_count = 0
+                  except Exception:
+                      ok_count = 0
+                  time.sleep(4)
+
+              raise RuntimeError("دسترسی سرتاسری به تونل تایید نشد.")
+
+
+          def cleanup() -> None:
+              global cleaned_up
+              with cleanup_lock:
+                  if cleaned_up:
+                      return
+                  cleaned_up = True
+
+              log("🧹", "پاک‌سازی", "شروع پاک‌سازی تونل، کانتینر، دیسک مجازی و فایل‌های موقت...")
+
+              if cloudflared_proc is not None and cloudflared_proc.poll() is None:
+                  try:
+                      cloudflared_proc.terminate()
+                      cloudflared_proc.wait(timeout=2)
+                  except subprocess.TimeoutExpired:
+                      cloudflared_proc.kill()
+                      cloudflared_proc.wait(timeout=2)
+                  except Exception:
+                      pass
+
+              if docker_logs_proc is not None and docker_logs_proc.poll() is None:
+                  try:
+                      docker_logs_proc.terminate()
+                      docker_logs_proc.wait(timeout=1)
+                  except Exception:
+                      pass
+
+              run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True, timeout=5)
+
+              if DISK_MOUNT_DIR.exists():
+                  run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True, timeout=4)
+                  run_cmd(["rmdir", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
+
+              disk_img = state_data.get("disk_img")
+              if disk_img:
+                  loop_res = run_cmd(["losetup", "-j", disk_img], use_sudo=True, check=False, capture_output=True, timeout=3)
+                  for line in loop_res.stdout.splitlines():
+                      dev = line.split(":", 1)[0].strip()
+                      if dev:
+                          run_cmd(["losetup", "-d", dev], use_sudo=True, check=False, capture_output=True)
+                  run_cmd(["rm", "-f", disk_img], use_sudo=True, check=False, capture_output=True)
+
+              image_name = state_data.get("image_name", "lscr.io/linuxserver/webtop:ubuntu-xfce")
+              for cmd in (
+                  ["docker", "rmi", "-f", image_name],
+                  ["docker", "image", "prune", "-f"],
+                  ["docker", "volume", "prune", "-f"],
+                  ["docker", "network", "prune", "-f"],
+              ):
+                  run_cmd(cmd, use_sudo=True, check=False, capture_output=True, timeout=4)
+
+              for f in (STATE_FILE, SCRIPT_PATH):
+                  f.unlink(missing_ok=True)
+
+              log("✨", "پاک‌سازی", "پاک‌سازی با موفقیت کامل انجام شد.")
+
+
+          def main() -> int:
+              global state_data
+              signal.signal(signal.SIGINT, handle_signal)
+              signal.signal(signal.SIGTERM, handle_signal)
+              exit_code = 0
+
+              try:
+                  if not STATE_FILE.exists():
+                      raise RuntimeError("فایل وضعیت مرحله ۱ یافت نشد.")
+                  state_data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+
+                  password = generate_password(20)
+                  start_webtop_and_wait_ready(password)
+                  if stop_event.is_set():
+                      return 0
+
+                  tunnel_url = start_cloudflared()
+                  if stop_event.is_set():
+                      return 0
+
+                  verify_tunnel_end_to_end(tunnel_url, password)
+                  if stop_event.is_set():
+                      return 0
+
+                  reveal_tunnel_url_event.set()
+
+                  print("\n" + "═" * 74, flush=True)
+                  print("  🎉 دسکتاپ اوبونتو با موفقیت ۱۰۰٪ آماده و تایید شد!", flush=True)
+                  print("═" * 74, flush=True)
+                  print(f"  🌐 آدرس ورود (HTTPS 3001) : {tunnel_url}", flush=True)
+                  print("  👤 نام کاربری             : root", flush=True)
+                  print(f"  🔐 رمز عبور               : {password}", flush=True)
+                  print("  📂 مسیر مخزن پروژه        : /workspace", flush=True)
+                  print(f"  📁 مسیر فایل‌های میزبان   : {HOST_MOUNT_PATH}", flush=True)
+                  print(f"  💾 فضای دیسک اختصاصی     : {state_data['alloc_gb']} GB (/config)", flush=True)
+                  print(f"  🐳 ایمیج اجراشده          : {state_data['image_name']}", flush=True)
+                  print(f"  ⏳ مدت اعتبار نشست        : {SESSION_DURATION} ثانیه (۳ ساعت)", flush=True)
+                  print("═" * 74 + "\n", flush=True)
+                  log("📡", "لاگ زنده", "از این لحظه تمام لاگ‌های کانتینر، سیستم‌عامل و تونل به‌صورت زنده نمایش داده می‌شوند...")
+
+                  start_time = time.monotonic()
+                  last_report = start_time
+                  while not stop_event.is_set():
+                      now = time.monotonic()
+                      remaining = SESSION_DURATION - (now - start_time)
+                      if remaining <= 0:
+                          log("⏰", "پایان زمان", "مدت ۳ ساعت به اتمام رسید؛ شروع پاک‌سازی...")
+                          break
+
+                      if (now - last_report) >= 900:
+                          log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
+                          last_report = now
+
+                      if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
+                          log("⚠️", "وضعیت نشست", "تونل Cloudflare متوقف شد.")
+                          break
+
+                      if not is_container_running():
+                          log("⚠️", "وضعیت نشست", "کانتینر Docker متوقف شد.")
+                          break
+
+                      stop_event.wait(timeout=min(15.0, remaining))
+
+              except Exception as exc:
+                  log("❌", "خطا", f"خطای اجرا: {exc}")
+                  exit_code = 1
+              finally:
+                  cleanup()
+
+              return 0 if stop_event.is_set() else exit_code
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          EOF
+          export PYTHONIOENCODING=utf-8
+          exec python3 -u /tmp/step2_launch.py

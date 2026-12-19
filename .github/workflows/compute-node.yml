@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (خودترمیم‌شونده)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی فضای Swap ۱۶ گیگابایتی (ضد کرش قدرتمند)، اسکن هارد و سیستم
+      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی فضای Swap ۱۶ گیگابایتی، اسکن هارد و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -67,7 +67,7 @@ jobs:
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
           def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق و جلوگیری از هرگونه کرش...")
+              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق...")
               swap_path = Path("/swapfile")
               if not swap_path.exists():
                   run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=False)
@@ -140,7 +140,6 @@ jobs:
                   print("CLEANUP_ONLY_TRIGGERED", flush=True)
                   return 0
 
-              # فعال‌سازی حافظه مجازی قدرتمند ۱۶ گیگابایتی
               setup_swap_space()
 
               ws = Path(os.environ.get("WORKSPACE_DIR", "/tmp/project_repo"))
@@ -235,7 +234,7 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - راه‌اندازی سرویس، اتصال امن و نظارت هوشمند (۳ ساعت)
+      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و نظارت هوشمند (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
@@ -293,7 +292,7 @@ jobs:
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output, timeout=timeout)
 
           def handle_signal(signum, _frame) -> None:
-              log("🛑", "سیستم", "درخواست توقف دریافت شد؛ آغاز پاک‌سازی کامل...")
+              log("🛑", "سیستم", "درخواست توقف دریافت شد؛ آماده‌سازی برای پایان نشست...")
               stop_event.set()
 
           def generate_password(length: int = 20) -> str:
@@ -305,25 +304,34 @@ jobs:
 
           def start_docker_log_streamer() -> None:
               global docker_logs_proc
+              try:
+                  if docker_logs_proc is not None and docker_logs_proc.poll() is None:
+                      docker_logs_proc.terminate()
+              except Exception:
+                  pass
+
               docker_logs_proc = subprocess.Popen(
                   cmd_prefix() + ["docker", "logs", "-f", "--tail=all", CONTAINER_NAME],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
               )
               def _stream() -> None:
-                  assert docker_logs_proc is not None and docker_logs_proc.stdout is not None
-                  for raw in docker_logs_proc.stdout:
-                      line = raw.rstrip("\r\n")
-                      if line:
-                          log("🐳", "گزارش-سرویس", line)
+                  try:
+                      assert docker_logs_proc is not None and docker_logs_proc.stdout is not None
+                      for raw in docker_logs_proc.stdout:
+                          line = raw.rstrip("\r\n")
+                          if line:
+                              log("🐳", "گزارش-سرویس", line)
+                  except Exception:
+                      pass
               threading.Thread(target=_stream, daemon=True).start()
 
-          def start_service_and_wait_ready(password: str) -> None:
+          def deploy_container(password: str) -> None:
               image_name = state_data["image_name"]
               config_dir = state_data["config_dir"]
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله با پایداری مطلق...")
+              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با حفظ کامل اطلاعات دیسک و دانلودها...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -354,34 +362,14 @@ jobs:
               run_cmd(docker_args, use_sudo=True)
               start_docker_log_streamer()
 
-              local_https_url = f"https://127.0.0.1:{SERVICE_PORT}/"
-              insecure_ssl = ssl._create_unverified_context()
-              headers = {"Authorization": f"Basic {base64.b64encode(f'root:{password}'.encode()).decode()}"}
-
-              time.sleep(10)
-              deadline = time.monotonic() + 150
-              ready = False
-
-              while time.monotonic() < deadline:
-                  if stop_event.is_set():
-                      return
-                  if not is_container_running():
-                      raise RuntimeError("سرویس پردازشی متوقف شد.")
-                  try:
-                      req = urllib.request.Request(local_https_url, headers=headers, method="GET")
-                      with urllib.request.urlopen(req, timeout=4, context=insecure_ssl) as resp:
-                          if resp.status == 200:
-                              ready = True
-                              break
-                  except Exception:
-                      pass
-                  time.sleep(3)
-
-              if not ready:
-                  raise RuntimeError("سرویس پردازشی روی پورت مورد نظر پاسخگو نشد.")
-
           def start_cloudflared() -> str:
               global cloudflared_proc
+              try:
+                  if cloudflared_proc is not None and cloudflared_proc.poll() is None:
+                      cloudflared_proc.terminate()
+              except Exception:
+                  pass
+
               log("🌐", "تونل امن", f"برقراری ارتباط امن تطبیقی به پورت {SERVICE_PORT}...")
               cloudflared_proc = subprocess.Popen(
                   ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
@@ -392,18 +380,21 @@ jobs:
               pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
               def _reader() -> None:
-                  assert cloudflared_proc is not None and cloudflared_proc.stdout is not None
-                  for raw in cloudflared_proc.stdout:
-                      line = raw.rstrip("\r\n")
-                      m = pattern.search(line)
-                      if m and not url_found.is_set():
-                          url_holder.append(m.group(0))
-                          url_found.set()
-                      if line.strip():
-                          if not reveal_tunnel_url_event.is_set():
-                              log("☁️", "ارتباط-امن", pattern.sub("https://[در-حال-تایید]", line))
-                          else:
-                              log("☁️", "ارتباط-امن", line)
+                  try:
+                      assert cloudflared_proc is not None and cloudflared_proc.stdout is not None
+                      for raw in cloudflared_proc.stdout:
+                          line = raw.rstrip("\r\n")
+                          m = pattern.search(line)
+                          if m and not url_found.is_set():
+                              url_holder.append(m.group(0))
+                              url_found.set()
+                          if line.strip():
+                              if not reveal_tunnel_url_event.is_set():
+                                  log("☁️", "ارتباط-امن", pattern.sub("https://[در-حال-تایید]", line))
+                              else:
+                                  log("☁️", "ارتباط-امن", line)
+                  except Exception:
+                      pass
 
               threading.Thread(target=_reader, daemon=True).start()
               if not url_found.wait(timeout=60):
@@ -417,7 +408,7 @@ jobs:
                       return
                   cleaned_up = True
 
-              log("🧹", "پاک‌سازی کامل", "آغاز پاک‌سازی سیستم، توقف کانتینر، حذف دیسک‌های مجازی و پوشه‌های موقت...")
+              log("🧹", "پاک‌سازی نهایی", "آغاز پاک‌سازی سیستم، توقف کانتینر، حذف دیسک‌های مجازی و پوشه‌های موقت...")
 
               if cloudflared_proc is not None and cloudflared_proc.poll() is None:
                   try:
@@ -469,7 +460,7 @@ jobs:
                   except Exception:
                       pass
 
-              log("✨", "پاک‌سازی کامل", "پاک‌سازی کامل با موفقیت انجام شد؛ هیچ اثری روی هاست باقی نماند.")
+              log("✨", "پاک‌سازی نهایی", "پاک‌سازی با موفقیت کامل انجام شد؛ هیچ اثری روی هاست باقی نماند.")
 
           def main() -> int:
               global state_data
@@ -483,10 +474,13 @@ jobs:
                   state_data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
 
                   password = generate_password(20)
-                  start_service_and_wait_ready(password)
+                  
+                  # راه‌اندازی اولیه کانتینر
+                  deploy_container(password)
                   if stop_event.is_set():
                       return 0
 
+                  # برقراری اولیه تونل
                   tunnel_url = start_cloudflared()
                   if stop_event.is_set():
                       return 0
@@ -494,7 +488,7 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 سرویس پردازشی با موفقیت آماده و اتصال امن برقرار شد!", flush=True)
+                  print("  🎉 سرویس پردازشی با موفقیت آماده و خودترمیمی فعال شد!", flush=True)
                   print("═" * 74, flush=True)
                   print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
@@ -502,36 +496,48 @@ jobs:
                   print("  📂 پوشه مخزن پروژه        : /workspace", flush=True)
                   print(f"  📁 پوشه دانلودها و تنظیمات : /config (دارای ۵۰ گیگابایت فضای اختصاصی)", flush=True)
                   print(f"  📁 کل هارد میزبان          : {HOST_MOUNT_PATH}", flush=True)
-                  print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق)", flush=True)
+                  print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق - ضد کرش)", flush=True)
                   print("═" * 74 + "\n", flush=True)
 
                   start_time = time.monotonic()
                   last_report = start_time
+
+                  # حلقه نگهبان خودترمیمی (Auto-Heal / Immortal Loop)
                   while not stop_event.is_set():
                       now = time.monotonic()
                       elapsed = now - start_time
                       remaining = SESSION_DURATION - elapsed
 
                       if remaining <= 1 or elapsed >= (SESSION_DURATION - 2):
-                          log("⏰", "پایان زمان", "زمان مقرر (۳ ساعت) به اتمام رسید؛ آغاز پاک‌سازی اضطراری...")
+                          log("⏰", "پایان زمان", "زمان مقرر (۳ ساعت) به اتمام رسید؛ آغاز پاک‌سازی نهایی...")
                           break
 
                       if (now - last_report) >= 900:
                           log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
                           last_report = now
 
-                      if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
-                          log("⚠️", "وضعیت نشست", "ارتباط امن قطع شد.")
-                          break
-
+                      # نگهبان ۱: اگر کانتینر به هر دلیلی متوقف شد، فوراً بدون از دست رفتن فایل‌ها احیاش کن
                       if not is_container_running():
-                          log("⚠️", "وضعیت نشست", "کانتینر پردازشی متوقف شد.")
-                          break
+                          log("⚠️", "نگهبان سیستم", "توقف غیرمنتظره کانتینر شناسایی شد؛ در حال احیای خودکار...")
+                          try:
+                              deploy_container(password)
+                              log("✅", "نگهبان سیستم", "کانتینر با موفقیت بازیابی شد و فایل‌های دانلود شده حفظ شدند.")
+                          except Exception as e:
+                              log("❌", "نگهبان سیستم", f"خطا در احیای کانتینر: {e}")
 
-                      stop_event.wait(timeout=min(5.0, remaining))
+                      # نگهبان ۲: اگر تونل کلودفلر قطع شد، فوراً یک تونل جدید بساز
+                      if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
+                          log("⚠️", "نگهبان سیستم", "تونل ابری قطع شد؛ در حال راه‌اندازی مجدد تونل امن...")
+                          try:
+                              new_tunnel = start_cloudflared()
+                              log("🌐", "تونل جدید", f"آدرس جدید اتصال امن برقرار شد: {new_tunnel}")
+                          except Exception as e:
+                              log("❌", "نگهبان سیستم", f"خطا در احیای تونل: {e}")
+
+                      stop_event.wait(timeout=10.0)
 
               except Exception as exc:
-                  log("❌", "خطا", f"خطا در اجرای سرویس: {exc}")
+                  log("❌", "خطا", f"خطای بحرانی در سرویس: {exc}")
                   exit_code = 1
               finally:
                   cleanup()

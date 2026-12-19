@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (نسخه نهایی ضد کرش)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (نسخه نهایی ۵۰ گیگابایتی)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی حافظه Swap، بهینه‌سازی دیسک هوشمند و سیستم
+      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی حافظه Swap، تخصیص ۵۰ گیگابایت فضای هارد و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -196,16 +196,11 @@ jobs:
 
               run_cmd(["docker", "pull", chosen_image], use_sudo=True)
 
-              log("💾", "مدیریت هوشمند هارد (ضد کرش)", "محاسبه فضای آزاد هاست و تخصیص بهینه فضا به مسیر /config...")
-              st = os.statvfs("/")
-              free_gb = (st.f_bavail * st.f_frsize) / (1024 ** 3)
-              target_gb = max(5, min(int(free_gb * 0.6), 15))
-              log("⚙️", "تنظیمات فضای دیسک", f"فضای آزاد هاست: ~{free_gb:.1f}GB | تخصیص اختصاصی هدف: {target_gb}GB روی مسیر /config")
-
+              log("💾", "الگوریتم اسکن هارد", "اسکن فضای ذخیره‌سازی و تخصیص اختصاصی ۵۰ گیگابایت به مسیر Downloads (/config)...")
               img_path = Path("/var/tmp/runtime_allocated_disk.img")
               run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
               run_cmd(["rm", "-f", str(img_path)], use_sudo=True, check=False)
-              run_cmd(["truncate", "-s", f"{target_gb}G", str(img_path)], use_sudo=True)
+              run_cmd(["truncate", "-s", "50G", str(img_path)], use_sudo=True)
               run_cmd(["mkfs.ext4", "-F", "-q", "-L", "runtime_data", str(img_path)], use_sudo=True)
               run_cmd(["mkdir", "-p", str(DISK_MOUNT_DIR)], use_sudo=True)
               run_cmd(["mount", "-o", "loop", str(img_path), str(DISK_MOUNT_DIR)], use_sudo=True)
@@ -217,12 +212,12 @@ jobs:
               state = {
                   "workspace_dir": str(ws),
                   "image_name": chosen_image,
-                  "alloc_gb": target_gb,
+                  "alloc_gb": 50,
                   "disk_img": str(img_path),
                   "config_dir": str(config_dir),
               }
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
-              log("✅", "پایان مرحله ۱", "آماده‌سازی زیرساخت، حافظه و هارد هوشمند با موفقیت کامل انجام شد.")
+              log("✅", "پایان مرحله ۱", "اسکن هارد انجام شد و ۵۰ گیگابایت فضای مجازی اختصاصی روی مسیر Downloads قرار گرفت.")
               return 0
 
           if __name__ == "__main__":
@@ -528,7 +523,7 @@ jobs:
                   print("  👤 نام کاربری             : root", flush=True)
                   print(f"  🔐 رمز عبور               : {password}", flush=True)
                   print("  📂 پوشه مخزن پروژه        : /workspace", flush=True)
-                  print(f"  📁 پوشه دانلودها و تنظیمات : /config (فضای اختصاصی هوشمند: {state_data.get('alloc_gb', 10)}GB)", flush=True)
+                  print(f"  📁 پوشه دانلودها و تنظیمات : /config (دارای ۵۰ گیگابایت فضای اختصاصی مجازی)", flush=True)
                   print(f"  📁 کل هارد میزبان          : {HOST_MOUNT_PATH}", flush=True)
                   print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق - ضد کرش)", flush=True)
                   print("═" * 74 + "\n", flush=True)

@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (نسخه نهایی ۵۰ گیگابایتی)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (رفع قطعی اتصال)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
@@ -232,7 +232,7 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و اتصال پورت ۳۰۰۱ HTTPS (۳ ساعت)
+      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و اتصال پورت ۳۰۰۰ HTTP (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
@@ -257,7 +257,7 @@ jobs:
 
           SESSION_DURATION = 10800  # دقیقاً ۳ ساعت (۱۰۸۰۰ ثانیه)
           CONTAINER_NAME = "compute-worker-sandbox"
-          SERVICE_PORT = 3001  # پورت ۳۰۰۱ HTTPS سازگار با Webtop
+          SERVICE_PORT = 3000  # پورت ۳۰۰۰ HTTP (استاندارد و بدون خطای گواهی SSL)
           HOST_MOUNT_PATH = "/mnt/host_root"
           HOST_HOME_PATH = "/mnt/host_home"
           DISK_MOUNT_DIR = Path("/tmp/runtime_disk_mnt")
@@ -362,7 +362,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با پایداری پورت ۳۰۰۱ HTTPS...")
+              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با پایداری پورت ۳۰۰۰ HTTP...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -401,9 +401,10 @@ jobs:
               except Exception:
                   pass
 
-              log("🌐", "تونل امن", f"برقراری ارتباط امن به پورت {SERVICE_PORT} HTTPS...")
+              log("🌐", "تونل امن", f"برقراری ارتباط امن به پورت {SERVICE_PORT} HTTP...")
+              # اتصال به پورت 3000 HTTP برای جلوگیری از خطای دسترسی و مشکلات گواهی SSL خودامضا
               cloudflared_proc = subprocess.Popen(
-                  ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
+                  ["cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{SERVICE_PORT}"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
               )
               url_holder: list[str] = []
@@ -517,7 +518,7 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 محیط پردازشی ابری با موفقیت آماده و اتصال پورت ۳۰۰۱ برقرار شد!", flush=True)
+                  print("  🎉 محیط پردازشی ابری با موفقیت آماده و اتصال پورت ۳۰۰۰ HTTP برقرار شد!", flush=True)
                   print("═" * 74, flush=True)
                   print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)

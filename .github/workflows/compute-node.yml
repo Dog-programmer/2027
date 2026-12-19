@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (خودترمیم‌شونده)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (خودترمیم‌شونده پیشرفته)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
@@ -234,7 +234,7 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و نظارت هوشمند (۳ ساعت)
+      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و نگهبان گرافیکی دسکتاپ (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
@@ -301,6 +301,44 @@ jobs:
           def is_container_running() -> bool:
               res = run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True, timeout=5)
               return res.returncode == 0 and res.stdout.strip().lower() == "true"
+
+          def get_live_service_procs() -> dict[str, list[str]]:
+              res = run_cmd(
+                  ["docker", "exec", CONTAINER_NAME, "ps", "-eo", "pid=,stat=,comm="],
+                  use_sudo=True, check=False, capture_output=True, timeout=5,
+              )
+              found: dict[str, list[str]] = {}
+              if res.returncode != 0:
+                  return found
+              targets = {"xfce4-session", "xfce4-panel", "xfwm4", "xfdesktop", "xfsettingsd"}
+              for line in res.stdout.splitlines():
+                  parts = line.split(None, 2)
+                  if len(parts) < 3:
+                      continue
+                  pid, stat, comm = parts[0], parts[1], parts[2].strip()
+                  if not stat.startswith("Z") and comm in targets:
+                      found.setdefault(comm, []).append(f"{pid}({stat})")
+              return found
+
+          def is_service_healthy(procs: dict[str, list[str]]) -> bool:
+              return ("xfwm4" in procs or "xfce4-session" in procs) and (
+                  "xfce4-panel" in procs or "xfdesktop" in procs
+              )
+
+          def diagnose_and_recover_service() -> None:
+              launch_cmd = (
+                  "export DISPLAY=:1 HOME=/config XDG_RUNTIME_DIR=/config/.XDG "
+                  "XDG_CONFIG_HOME=/config/.config DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus; "
+                  "mkdir -p /config/.config /config/.cache; "
+                  "nohup xfwm4 --display=:1 >/dev/null 2>&1 & "
+                  "nohup xfsettingsd --display=:1 >/dev/null 2>&1 & "
+                  "nohup xfce4-panel >/dev/null 2>&1 & "
+                  "nohup xfdesktop >/dev/null 2>&1 &"
+              )
+              run_cmd(
+                  ["docker", "exec", "-u", "abc", CONTAINER_NAME, "bash", "-c", launch_cmd],
+                  use_sudo=True, check=False, capture_output=True, timeout=10,
+              )
 
           def start_docker_log_streamer() -> None:
               global docker_logs_proc
@@ -475,12 +513,10 @@ jobs:
 
                   password = generate_password(20)
                   
-                  # راه‌اندازی اولیه کانتینر
                   deploy_container(password)
                   if stop_event.is_set():
                       return 0
 
-                  # برقراری اولیه تونل
                   tunnel_url = start_cloudflared()
                   if stop_event.is_set():
                       return 0
@@ -488,7 +524,7 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 سرویس پردازشی با موفقیت آماده و خودترمیمی فعال شد!", flush=True)
+                  print("  🎉 سرویس پردازشی با موفقیت آماده و نگهبان دسکتاپ فعال شد!", flush=True)
                   print("═" * 74, flush=True)
                   print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
@@ -501,8 +537,9 @@ jobs:
 
                   start_time = time.monotonic()
                   last_report = start_time
+                  last_gui_check = start_time
 
-                  # حلقه نگهبان خودترمیمی (Auto-Heal / Immortal Loop)
+                  # حلقه نگهبان خودترمیمی پیشرفته (Auto-Heal / Immortal Loop)
                   while not stop_event.is_set():
                       now = time.monotonic()
                       elapsed = now - start_time
@@ -516,7 +553,7 @@ jobs:
                           log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
                           last_report = now
 
-                      # نگهبان ۱: اگر کانتینر به هر دلیلی متوقف شد، فوراً بدون از دست رفتن فایل‌ها احیاش کن
+                      # نگهبان ۱: احیای خودکار کانتینر در صورت توقف
                       if not is_container_running():
                           log("⚠️", "نگهبان سیستم", "توقف غیرمنتظره کانتینر شناسایی شد؛ در حال احیای خودکار...")
                           try:
@@ -525,7 +562,19 @@ jobs:
                           except Exception as e:
                               log("❌", "نگهبان سیستم", f"خطا در احیای کانتینر: {e}")
 
-                      # نگهبان ۲: اگر تونل کلودفلر قطع شد، فوراً یک تونل جدید بساز
+                      # نگهبان ۲: پایش و احیای پنل و آیکون‌های دسکتاپ (XFCE Panel/Desktop) هر ۳۰ ثانیه
+                      if (now - last_gui_check) >= 30:
+                          last_gui_check = now
+                          if is_container_running():
+                              try:
+                                  procs = get_live_service_procs()
+                                  if not is_service_healthy(procs):
+                                      log("🖥️", "نگهبان گرافیکی", "افت کیفیت یا ناپدید شدن پنل/آیکون‌ها شناسایی شد؛ بازسازی خودکار محیط گرافیکی...")
+                                      diagnose_and_recover_service()
+                              except Exception:
+                                  pass
+
+                      # نگهبان ۳: احیای تونل ابری در صورت قطعی
                       if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
                           log("⚠️", "نگهبان سیستم", "تونل ابری قطع شد؛ در حال راه‌اندازی مجدد تونل امن...")
                           try:
@@ -534,7 +583,7 @@ jobs:
                           except Exception as e:
                               log("❌", "نگهبان سیستم", f"خطا در احیای تونل: {e}")
 
-                      stop_event.wait(timeout=10.0)
+                      stop_event.wait(timeout=5.0)
 
               except Exception as exc:
                   log("❌", "خطا", f"خطای بحرانی در سرویس: {exc}")

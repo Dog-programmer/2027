@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (خودترمیم‌شونده پیشرفته)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (پایدارسازی پورت ۳۰۰۰)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
@@ -234,7 +234,7 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و نگهبان گرافیکی دسکتاپ (۳ ساعت)
+      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و پایدارسازی پورت ۳۰۰۰ (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
@@ -264,7 +264,7 @@ jobs:
 
           SESSION_DURATION = 10800  # دقیقاً ۳ ساعت (۱۰۸۰۰ ثانیه)
           CONTAINER_NAME = "compute-worker-sandbox"
-          SERVICE_PORT = 3001
+          SERVICE_PORT = 3000  # تغییر به پورت استاندارد HTTP کانتینر جهت پایداری ۱۰۰٪ تونل
           HOST_MOUNT_PATH = "/mnt/host_root"
           HOST_HOME_PATH = "/mnt/host_home"
           DISK_MOUNT_DIR = Path("/tmp/runtime_disk_mnt")
@@ -369,7 +369,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با حفظ کامل اطلاعات دیسک و دانلودها...")
+              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با پایداری پورت ۳۰۰۰...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -408,9 +408,10 @@ jobs:
               except Exception:
                   pass
 
-              log("🌐", "تونل امن", f"برقراری ارتباط امن تطبیقی به پورت {SERVICE_PORT}...")
+              log("🌐", "تونل امن", f"برقراری ارتباط مستقیم HTTP به پورت {SERVICE_PORT}...")
+              # اتصال مستقیم به پورت ۳۰۰۰ (HTTP) جهت جلوگیری کامل از خطاهای گواهی SSL و SSL Handshake
               cloudflared_proc = subprocess.Popen(
-                  ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
+                  ["cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{SERVICE_PORT}"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
               )
               url_holder: list[str] = []
@@ -524,7 +525,7 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 سرویس پردازشی با موفقیت آماده و نگهبان دسکتاپ فعال شد!", flush=True)
+                  print("  🎉 سرویس پردازشی با موفقیت آماده و پایدارسازی پورت ۳۰۰۰ انجام شد!", flush=True)
                   print("═" * 74, flush=True)
                   print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
@@ -539,7 +540,6 @@ jobs:
                   last_report = start_time
                   last_gui_check = start_time
 
-                  # حلقه نگهبان خودترمیمی پیشرفته (Auto-Heal / Immortal Loop)
                   while not stop_event.is_set():
                       now = time.monotonic()
                       elapsed = now - start_time
@@ -553,7 +553,6 @@ jobs:
                           log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
                           last_report = now
 
-                      # نگهبان ۱: احیای خودکار کانتینر در صورت توقف
                       if not is_container_running():
                           log("⚠️", "نگهبان سیستم", "توقف غیرمنتظره کانتینر شناسایی شد؛ در حال احیای خودکار...")
                           try:
@@ -562,19 +561,17 @@ jobs:
                           except Exception as e:
                               log("❌", "نگهبان سیستم", f"خطا در احیای کانتینر: {e}")
 
-                      # نگهبان ۲: پایش و احیای پنل و آیکون‌های دسکتاپ (XFCE Panel/Desktop) هر ۳۰ ثانیه
                       if (now - last_gui_check) >= 30:
                           last_gui_check = now
                           if is_container_running():
                               try:
                                   procs = get_live_service_procs()
                                   if not is_service_healthy(procs):
-                                      log("🖥️", "نگهبان گرافیکی", "افت کیفیت یا ناپدید شدن پنل/آیکون‌ها شناسایی شد؛ بازسازی خودکار محیط گرافیکی...")
+                                      log("🖥️", "نگهبان گرافیکی", "بازسازی خودکار محیط گرافیکی دسکتاپ...")
                                       diagnose_and_recover_service()
                               except Exception:
                                   pass
 
-                      # نگهبان ۳: احیای تونل ابری در صورت قطعی
                       if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
                           log("⚠️", "نگهبان سیستم", "تونل ابری قطع شد؛ در حال راه‌اندازی مجدد تونل امن...")
                           try:

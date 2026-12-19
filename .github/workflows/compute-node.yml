@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (ضد کمبود فضا)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (پایداری هسته‌ای مطلق)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - پاک‌سازی فضای هاست، راه‌اندازی Swap و تخصیص ۵۰ گیگابایت هارد
+      - name: 📦 مرحله ۱ از ۲ - بهینه‌سازی هاست، حافظه Swap، تخصیص ۵۰ گیگابایت هارد و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -65,7 +65,7 @@ jobs:
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
           def free_runner_disk_space() -> None:
-              log("🧹", "بهینه‌سازی فضا", "در حال پاک‌سازی SDKها و ابزارهای سنگین پیش‌فرض گیت‌هاب برای آزاد کردن ۳۰+ گیگابایت فضا...")
+              log("🧹", "بهینه‌سازی فضا", "در حال پاک‌سازی SDKها و ابزارهای سنگین پیش‌فرض گیت‌هاب جهت آزاد کردن ۳۰+ گیگابایت فضای واقعی...")
               heavy_paths = [
                   "/usr/local/lib/android",
                   "/usr/share/dotnet",
@@ -79,7 +79,7 @@ jobs:
                   run_cmd(["rm", "-rf", p], use_sudo=True, check=False, capture_output=True)
               run_cmd(["docker", "system", "prune", "-a", "-f", "--volumes"], use_sudo=True, check=False, capture_output=True)
               run_cmd(["apt-get", "clean"], use_sudo=True, check=False, capture_output=True)
-              log("✅", "بهینه‌سازی فضا", "فضای فیزیکی هاست با موفقیت آزاد شد.")
+              log("✅", "بهینه‌سازی فضا", "فضای فیزیکی هاست با موفقیت پاک‌سازی و آماده شد.")
 
           def setup_swap_space() -> None:
               log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق...")
@@ -155,7 +155,6 @@ jobs:
                   print("CLEANUP_ONLY_TRIGGERED", flush=True)
                   return 0
 
-              # آزاد سازی حیاتی فضای دیسک رانر پیش از هر کاری
               free_runner_disk_space()
               setup_swap_space()
 
@@ -236,7 +235,7 @@ jobs:
                   "config_dir": str(config_dir),
               }
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
-              log("✅", "پایان مرحله ۱", "پاک‌سازی فضا انجام شد، ایمیج دانلود شد و ۵۰ گیگابایت فضا روی مسیر Downloads قرار گرفت.")
+              log("✅", "پایان مرحله ۱", "آماده‌سازی سیستم، پاک‌سازی هاست و تخصیص ۵۰ گیگابایت فضا روی مسیر Downloads انجام شد.")
               return 0
 
           if __name__ == "__main__":

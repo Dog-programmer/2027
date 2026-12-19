@@ -199,7 +199,6 @@ jobs:
               log("💾", "مدیریت هوشمند هارد (ضد کرش)", "محاسبه فضای آزاد هاست و تخصیص بهینه فضا به مسیر /config...")
               st = os.statvfs("/")
               free_gb = (st.f_bavail * st.f_frsize) / (1024 ** 3)
-              # تخصیص هوشمند معادل ۶۰٪ فضای آزاد واقعی (حداقل ۵ و حداکثر ۱۵ گیگابایت) برای جلوگیری از خطای No space left on device روی رانرهای استاندارد
               target_gb = max(5, min(int(free_gb * 0.6), 15))
               log("⚙️", "تنظیمات فضای دیسک", f"فضای آزاد هاست: ~{free_gb:.1f}GB | تخصیص اختصاصی هدف: {target_gb}GB روی مسیر /config")
 
@@ -254,6 +253,7 @@ jobs:
           import sys
           import json
           import time
+          import signal
           import string
           import secrets
           import threading

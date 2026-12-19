@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (اتصال تضمینی پورت ۳۰۰۱)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (بدون خطا)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
@@ -166,7 +166,7 @@ jobs:
 
               log("🐳", "محیط اجرا", "بررسی موتور اجرای کانتینر و پکیج‌ها...")
               if shutil.which("docker") is None:
-                  run_cmd(["apt-get", "update", -y"], use_sudo=True)
+                  run_cmd(["apt-get", "update", "-y"], use_sudo=True)
                   run_cmd(["apt-get", "install", "-y", "docker.io"], use_sudo=True)
 
               if run_cmd(["docker", "info"], use_sudo=True, check=False, capture_output=True).returncode != 0:
@@ -234,7 +234,7 @@ jobs:
               echo "cleanup_mode=false" >> $GITHUB_ENV
           fi
 
-      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و اتصال تضمینی پورت ۳۰۰۱ (۳ ساعت)
+      - name: 🚀 مرحله ۲ از ۲ - سرویس خودترمیم‌شونده ابری و اتصال پورت ۳۰۰۱ HTTPS (۳ ساعت)
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
@@ -264,7 +264,7 @@ jobs:
 
           SESSION_DURATION = 10800  # دقیقاً ۳ ساعت (۱۰۸۰۰ ثانیه)
           CONTAINER_NAME = "compute-worker-sandbox"
-          SERVICE_PORT = 3001  # بازگشت به پورت ۳۰۰۱ HTTPS (مورد تایید و سازگار با Webtop)
+          SERVICE_PORT = 3001  # پورت ۳۰۰۱ HTTPS سازگار با Webtop
           HOST_MOUNT_PATH = "/mnt/host_root"
           HOST_HOME_PATH = "/mnt/host_home"
           DISK_MOUNT_DIR = Path("/tmp/runtime_disk_mnt")
@@ -408,8 +408,7 @@ jobs:
               except Exception:
                   pass
 
-              log("🌐", "تونل امن", f"برقراری ارتباط امن پورت {SERVICE_PORT} HTTPS...")
-              # استفاده از پورت ۳۰۰۱ به همراه تنظیمات امنیتی سازگار با Webtop
+              log("🌐", "تونل امن", f"برقراری ارتباط امن به پورت {SERVICE_PORT} HTTPS...")
               cloudflared_proc = subprocess.Popen(
                   ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,

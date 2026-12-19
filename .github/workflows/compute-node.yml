@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی فضای Swap ضد کرش، اسکن هارد و آماده‌سازی سیستم
+      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی فضای Swap ۱۶ گیگابایتی (ضد کرش قدرتمند)، اسکن هارد و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -67,14 +67,14 @@ jobs:
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
           def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۸ گیگابایت فضای Swap برای جلوگیری ۱۰۰٪ از کرش...")
+              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق و جلوگیری از هرگونه کرش...")
               swap_path = Path("/swapfile")
               if not swap_path.exists():
-                  run_cmd(["fallocate", "-l", "8G", str(swap_path)], use_sudo=True, check=False)
+                  run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=False)
                   run_cmd(["chmod", "600", str(swap_path)], use_sudo=True, check=False)
                   run_cmd(["mkswap", str(swap_path)], use_sudo=True, check=False)
                   run_cmd(["swapon", str(swap_path)], use_sudo=True, check=False)
-                  log("✅", "حافظه مجازی", "فضای Swap با موفقیت فعال شد و پایداری سیستم تضمین گردید.")
+                  log("✅", "حافظه مجازی", "فضای ۱۶ گیگابایتی Swap با موفقیت فعال شد.")
 
           def purge_previous_workflow_runs() -> None:
               token = os.environ.get("GH_TOKEN", "")
@@ -140,7 +140,7 @@ jobs:
                   print("CLEANUP_ONLY_TRIGGERED", flush=True)
                   return 0
 
-              # فعال‌سازی فضای Swap برای جلوگیری از هرگونه کرش حافظه
+              # فعال‌سازی حافظه مجازی قدرتمند ۱۶ گیگابایتی
               setup_swap_space()
 
               ws = Path(os.environ.get("WORKSPACE_DIR", "/tmp/project_repo"))
@@ -323,7 +323,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله با پایداری کامل...")
+              log("🚀", "راه‌اندازی سرویس", "تخصیص ۵۰ گیگابایت فضای پوشه Downloads و اجرای کانتینر ایزوله با پایداری مطلق...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():

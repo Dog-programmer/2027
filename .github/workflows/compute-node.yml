@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (نسخه نهایی پایدار)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (پایداری هسته‌ای و ضد کرش)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
@@ -377,7 +377,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "نگهبان سیستم", "در حال اجرا/بازیابی کانتینر ایزوله با پایداری پورت ۳۰۰۱ HTTPS...")
+              log("🚀", "نگهبان هسته‌ای", "در حال اجرا/بازیابی کانتینر ایزوله با پایداری پورت ۳۰۰۱ HTTPS...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -525,7 +525,6 @@ jobs:
                   if stop_event.is_set():
                       return 0
 
-                  # انتظار هوشمند برای آماده‌سازی کامل پورت ۳۰۰۱ HTTPS پیش از استارت تونل
                   if not wait_for_port(SERVICE_PORT, timeout=60):
                       raise RuntimeError(f"سرویس Webtop روی پورت {SERVICE_PORT} به موقع پاسخ نداد.")
 
@@ -536,7 +535,7 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 محیط پردازشی ابری با موفقیت آماده و اتصال پایدار پورت ۳۰۰۱ برقرار شد!", flush=True)
+                  print("  🎉 محیط پردازشی ابری با موفقیت آماده و پایداری هسته‌ای پورت ۳۰۰۱ برقرار شد!", flush=True)
                   print("═" * 74, flush=True)
                   print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
@@ -544,7 +543,7 @@ jobs:
                   print("  📂 پوشه مخزن پروژه        : /workspace", flush=True)
                   print(f"  📁 پوشه دانلودها و تنظیمات : /config (دارای ۵۰ گیگابایت فضای اختصاصی مجازی)", flush=True)
                   print(f"  📁 کل هارد میزبان          : {HOST_MOUNT_PATH}", flush=True)
-                  print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق - ضد کرش)", flush=True)
+                  print(f"  ⏳ مدت زمان اعتبار نشست    : {SESSION_DURATION} ثانیه (۳ ساعت دقیق - پایداری هسته‌ای)", flush=True)
                   print("═" * 74 + "\n", flush=True)
 
                   start_time = time.monotonic()
@@ -552,45 +551,52 @@ jobs:
                   last_gui_check = start_time
 
                   while not stop_event.is_set():
-                      now = time.monotonic()
-                      elapsed = now - start_time
-                      remaining = SESSION_DURATION - elapsed
+                      try:
+                          now = time.monotonic()
+                          elapsed = now - start_time
+                          remaining = SESSION_DURATION - elapsed
 
-                      if remaining <= 1 or elapsed >= (SESSION_DURATION - 2):
-                          log("⏰", "پایان زمان", "زمان مقرر (۳ ساعت) به اتمام رسید؛ آغاز پاک‌سازی نهایی...")
-                          break
+                          if remaining <= 1 or elapsed >= (SESSION_DURATION - 2):
+                              log("⏰", "پایان زمان", "زمان مقرر (۳ ساعت) به اتمام رسید؛ آغاز پاک‌سازی نهایی...")
+                              break
 
-                      if (now - last_report) >= 900:
-                          log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
-                          last_report = now
+                          if (now - last_report) >= 900:
+                              log("⏳", "وضعیت نشست", f"نشست فعال | زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
+                              last_report = now
 
-                      if not is_container_running():
-                          log("⚠️", "نگهبان سیستم", "توقف غیرمنتظره کانتینر شناسایی شد؛ در حال احیای خودکار...")
-                          try:
-                              deploy_container(password)
-                              wait_for_port(SERVICE_PORT, timeout=45)
-                              log("✅", "نگهبان سیستم", "کانتینر با موفقیت بازیابی شد و اطلاعات حفظ شدند.")
-                          except Exception as e:
-                              log("❌", "نگهبان سیستم", f"خطا در احیای کانتینر: {e}")
-
-                      if (now - last_gui_check) >= 30:
-                          last_gui_check = now
-                          if is_container_running():
+                          # پایش هسته‌ای کانتینر و احیای خودکار آنی در صورت بروز کرش
+                          if not is_container_running():
+                              log("⚠️", "نگهبان هسته‌ای", "توقف ناگهانی کانتینر شناسایی شد؛ احیای خودکار و ایزوله...")
                               try:
-                                  procs = get_live_service_procs()
-                                  if not is_service_healthy(procs):
-                                      log("🖥️", "نگهبان گرافیکی", "بازسازی خودکار محیط گرافیکی دسکتاپ...")
-                                      diagnose_and_recover_service()
-                              except Exception:
-                                  pass
+                                  deploy_container(password)
+                                  wait_for_port(SERVICE_PORT, timeout=45)
+                                  log("✅", "نگهبان هسته‌ای", "کانتینر با موفقیت بازیابی شد و داده‌ها حفظ گردیدند.")
+                              except Exception as e:
+                                  log("❌", "نگهبان هسته‌ای", f"خطا در احیای کانتینر (تلاش مجدد در سیکل بعد): {e}")
 
-                      if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
-                          log("⚠️", "نگهبان سیستم", "تونل ابری قطع شد؛ در حال راه‌اندازی مجدد تونل امن...")
-                          try:
-                              new_tunnel = start_cloudflared()
-                              log("🌐", "تونل جدید", f"آدرس جدید اتصال امن برقرار شد: {new_tunnel}")
-                          except Exception as e:
-                              log("❌", "نگهبان سیستم", f"خطا در احیای تونل: {e}")
+                          # پایش دسکتاپ گرافیکی XFCE
+                          if (now - last_gui_check) >= 30:
+                              last_gui_check = now
+                              if is_container_running():
+                                  try:
+                                      procs = get_live_service_procs()
+                                      if not is_service_healthy(procs):
+                                          log("🖥️", "نگهبان گرافیکی", "بازسازی خودکار پنل و پنجره‌های دسکتاپ...")
+                                          diagnose_and_recover_service()
+                                  except Exception:
+                                      pass
+
+                          # پایش تونل ابری Cloudflare
+                          if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
+                              log("⚠️", "نگهبان شبکه", "تونل امن قطع شد؛ راه‌اندازی مجدد تونل ابری...")
+                              try:
+                                  new_tunnel = start_cloudflared()
+                                  log("🌐", "تونل جدید", f"آدرس جدید اتصال امن برقرار شد: {new_tunnel}")
+                              except Exception as e:
+                                  log("❌", "نگهبان شبکه", f"خطا در احیای تونل (تلاش مجدد در سیکل بعد): {e}")
+
+                      except Exception as loop_err:
+                          log("⚠️", "پایش هسته‌ای", f"خطای موقت در حلقه پایش (سیستم به کار خود ادامه می‌دهد): {loop_err}")
 
                       stop_event.wait(timeout=5.0)
 

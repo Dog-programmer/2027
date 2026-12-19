@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (پایداری هسته‌ای و ضد کرش)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (ضد کمبود فضا)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - راه‌اندازی حافظه Swap، تخصیص ۵۰ گیگابایت فضای هارد و سیستم
+      - name: 📦 مرحله ۱ از ۲ - پاک‌سازی فضای هاست، راه‌اندازی Swap و تخصیص ۵۰ گیگابایت هارد
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -64,8 +64,25 @@ jobs:
               full_cmd = (cmd_prefix() + args) if use_sudo else args
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output)
 
+          def free_runner_disk_space() -> None:
+              log("🧹", "بهینه‌سازی فضا", "در حال پاک‌سازی SDKها و ابزارهای سنگین پیش‌فرض گیت‌هاب برای آزاد کردن ۳۰+ گیگابایت فضا...")
+              heavy_paths = [
+                  "/usr/local/lib/android",
+                  "/usr/share/dotnet",
+                  "/opt/ghc",
+                  "/opt/swift",
+                  "/usr/local/include/opencv",
+                  "/usr/local/share/boost",
+                  "/opt/hostedtoolcache/CodeCoverage"
+              ]
+              for p in heavy_paths:
+                  run_cmd(["rm", "-rf", p], use_sudo=True, check=False, capture_output=True)
+              run_cmd(["docker", "system", "prune", "-a", "-f", "--volumes"], use_sudo=True, check=False, capture_output=True)
+              run_cmd(["apt-get", "clean"], use_sudo=True, check=False, capture_output=True)
+              log("✅", "بهینه‌سازی فضا", "فضای فیزیکی هاست با موفقیت آزاد شد.")
+
           def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق روی پردازش‌های سنگین...")
+              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق...")
               swap_path = Path("/swapfile")
               if not swap_path.exists():
                   run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=False)
@@ -138,6 +155,8 @@ jobs:
                   print("CLEANUP_ONLY_TRIGGERED", flush=True)
                   return 0
 
+              # آزاد سازی حیاتی فضای دیسک رانر پیش از هر کاری
+              free_runner_disk_space()
               setup_swap_space()
 
               ws = Path(os.environ.get("WORKSPACE_DIR", "/tmp/project_repo"))
@@ -217,7 +236,7 @@ jobs:
                   "config_dir": str(config_dir),
               }
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
-              log("✅", "پایان مرحله ۱", "اسکن هارد انجام شد و ۵۰ گیگابایت فضای مجازی اختصاصی روی مسیر Downloads قرار گرفت.")
+              log("✅", "پایان مرحله ۱", "پاک‌سازی فضا انجام شد، ایمیج دانلود شد و ۵۰ گیگابایت فضا روی مسیر Downloads قرار گرفت.")
               return 0
 
           if __name__ == "__main__":

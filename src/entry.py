@@ -1,19 +1,32 @@
 import json
 import re
+import time
 import asyncio
 import traceback
 from urllib.parse import urlparse
 from workers import WorkerEntrypoint, Response, fetch
 
+# متغیرهای سراسری قفل سیستم در حین ارسال
+IS_SYSTEM_LOCKED = False
+LOCK_EXPIRATION_TIME = 0
+
 class Default(WorkerEntrypoint):
     VERSION = "2.0 (Yoshik-2025 Core)"
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
     MAX_TOTAL_POSTS = 50
-    BATCH_SIZE = 5           # ارسال دقیقاً ۵ تا ۵ تا طبق درخواست شما
-    BATCH_PAUSE_SECONDS = 4  # مکث بهینه ۴ ثانیه‌ای برای عدم برخورد با محدودیت ۶۰ ثانیه‌ای تلگرام
-    BURST_INTERVAL = 0.15    # ارسال برق‌آسای ۵ پیام اول در زیر ۱ ثانیه
+    BATCH_SIZE = 5            # بسته‌های ۵ تایی
+    BATCH_PAUSE_SECONDS = 5.0 # مکث دقیق ۵ ثانیه‌ای بین بسته‌ها
+    MESSAGE_INTERVAL = 0.3    # فاصله یکنواخت بین پیام‌ها برای عدم توقف در ۵ تای آخر
+
+    # پروتکل‌های وی‌پی‌ان برای تفکیک لیست کانفیگ از مقاله طولانی
+    CONFIG_PROTOCOLS = (
+        "vless://", "vmess://", "trojan://", "ss://", 
+        "ssr://", "tuic://", "hy2://", "hysteria2://", 
+        "wireguard://", "wg://"
+    )
 
     async def fetch(self, request):
+        global IS_SYSTEM_LOCKED, LOCK_EXPIRATION_TIME
         try:
             bot_token = getattr(self.env, "BOT_TOKEN", None)
             channel_id = str(getattr(self.env, "CHANNEL_ID", "")).replace("ID:", "").strip()
@@ -42,7 +55,7 @@ class Default(WorkerEntrypoint):
                 return Response(html, headers={"Content-Type": "text/html; charset=utf-8"})
 
             # =========================================================
-            # ۲. دریافت پیام‌های تلگرام (POST)
+            # ۲. دریافت رویدادهای تلگرام (POST)
             # =========================================================
             if request.method == "POST":
                 req_text = await request.text()
@@ -61,8 +74,24 @@ class Default(WorkerEntrypoint):
 
                     text = (message.get("text") or "").strip()
 
-                    # نادیده گرفتن تیک سبز
+                    # پیشگیری از باگ تیک سبز
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
+                        return Response("OK")
+
+                    # بررسی قفل فعال: اگر ارسالی در جریان باشد هیچ دستوری اجرا نمی‌شود
+                    now = time.time()
+                    if IS_SYSTEM_LOCKED and now < LOCK_EXPIRATION_TIME:
+                        lock_notice = (
+                            "🔒 <b>سیستم در حال حاضر قفل است!</b>\n\n"
+                            "⏳ صف ارسال پست‌ها به کانال در حال پردازش می‌باشد.\n"
+                            "⚠️ جهت جلوگیری از تداخل و مسدود شدن توسط تلگرام، تمام دستورات تا پایان کامل ارسال متوقف هستند.\n\n"
+                            "<i>لطفاً تا دریافت پیام تایید نهایی صبور باشید...</i>"
+                        )
+                        await self.telegram_call(bot_token, "sendMessage", {
+                            "chat_id": chat_id,
+                            "text": lock_notice,
+                            "parse_mode": "HTML"
+                        })
                         return Response("OK")
 
                     # منوی اصلی و استارت
@@ -75,10 +104,10 @@ class Default(WorkerEntrypoint):
                     if text in ("/info", "🆔 شناسه‌ها و اطلاعات متصل"):
                         return await self.send_credentials_report(bot_token, channel_id, chat_id, from_id, base_url)
 
-                    # پردازش صف به صورت ۵ تا ۵ تا
+                    # پردازش و ارسال صف با سیستم قفل کامل
                     return await self.handle_queue_upload(bot_token, channel_id, chat_id, message)
 
-                # ادیت خودکار پست در کانال
+                # ادیت خودکار پست در کانال با رعایت سقف طول متن
                 post = update.get("channel_post")
                 if post and str(post.get("chat", {}).get("id")) == channel_id and not update.get("edited_channel_post"):
                     await self.process_channel_post(bot_token, channel_id, post)
@@ -108,7 +137,7 @@ class Default(WorkerEntrypoint):
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    # مبهم‌ساز لینک بدون پرانتز
+    # سیستم مبهم‌ساز لینک بدون پرانتز
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
@@ -126,14 +155,28 @@ class Default(WorkerEntrypoint):
         text = re.sub(r'[\{\(](?!<a href)([\s\S]+?)[\}\)]', r'<tg-spoiler>\1</tg-spoiler>', text)
         return text
 
+    # فرمت متن با در نظر گرفتن سقف کاراکتر تلگرام (۴۰۹۶ متن / ۱۰۲۴ مدیا)
+    def prepare_final_text(self, text: str, is_caption=False) -> str:
+        max_limit = 1024 if is_caption else 4096
+        formatted = self.apply_tools(text)
+        signature_block = f"\n\n{self.SIGNATURE}"
+        
+        allowed_len = max_limit - len(signature_block)
+        if len(formatted) > allowed_len:
+            formatted = formatted[:allowed_len - 3] + "..."
+            
+        return f"{formatted}{signature_block}"
+
     async def handle_queue_upload(self, token, channel_id, admin_chat_id, msg):
+        global IS_SYSTEM_LOCKED, LOCK_EXPIRATION_TIME
+        
         input_text = msg.get("text") or msg.get("caption") or ""
         is_forwarded = bool(msg.get("forward_from") or msg.get("forward_from_chat"))
         messages = []
 
         is_video_note = bool(msg.get("video_note"))
 
-        # ویدیو دایره‌ای (بدون متن و بدون واتر‌مارک)
+        # ویدیوی دایره‌ای (ارسال کاملاً خام)
         if is_video_note:
             messages.append({
                 "type": "video_note",
@@ -151,12 +194,10 @@ class Default(WorkerEntrypoint):
             elif msg.get("document"):
                 media_id = msg["document"]["file_id"]
 
-            # ۱. ارسال بر اساس عدد تکرار
+            # ۱. عدد تکرار
             num_match = re.match(r"^(\d+)$", input_text.strip())
             if num_match:
                 count = int(num_match.group(1))
-
-                # سقف ۵۰ پست
                 if count > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> سقف مجاز حداکثر ۵۰ پست است!\n\n"
@@ -173,30 +214,42 @@ class Default(WorkerEntrypoint):
                         "text": None if media_id else self.SIGNATURE
                     })
 
-            # ۲. لیست چند خطی
+            # ۲. بررسی آیا متن لیست کانفیگ است یا مقاله طولانی یکپارچه
             elif "\n" in input_text and not media_id:
                 lines = [l for l in input_text.split("\n") if l.strip()]
+                # تشخیص لیست کانفیگ
+                is_config_list = any(l.strip().lower().startswith(self.CONFIG_PROTOCOLS) for l in lines)
 
-                if len(lines) > self.MAX_TOTAL_POSTS:
-                    err_msg = (
-                        f"⚠️ <b>خطا در ارسال:</b> تعداد خطوط ارسالی ({len(lines)} خط) بیشتر از سقف مجاز (۵۰ خط) است.\n\n"
-                        f"لطفاً تعداد خطوط را به ۵۰ یا کمتر کاهش دهید."
-                    )
-                    await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": err_msg, "parse_mode": "HTML"})
-                    return Response("OK")
+                if is_config_list:
+                    if len(lines) > self.MAX_TOTAL_POSTS:
+                        err_msg = (
+                            f"⚠️ <b>خطا در ارسال:</b> تعداد کانفیگ‌های ارسالی ({len(lines)} خط) بیشتر از سقف مجاز (۵۰ خط) است.\n\n"
+                            f"لطفاً تعداد را به ۵۰ یا کمتر کاهش دهید."
+                        )
+                        await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": err_msg, "parse_mode": "HTML"})
+                        return Response("OK")
 
-                for line in lines:
-                    formatted_line = self.SIGNATURE if is_forwarded else f"{self.apply_tools(line)}\n\n{self.SIGNATURE}"
+                    for line in lines:
+                        formatted_line = self.SIGNATURE if is_forwarded else self.prepare_final_text(line, is_caption=False)
+                        messages.append({
+                            "type": "text",
+                            "mediaId": None,
+                            "caption": None,
+                            "text": formatted_line
+                        })
+                else:
+                    # مقاله یا متن طولانی چند پاراگرافی (در قالب یک پست کامل)
+                    final_article = self.SIGNATURE if is_forwarded else self.prepare_final_text(input_text, is_caption=False)
                     messages.append({
                         "type": "text",
                         "mediaId": None,
                         "caption": None,
-                        "text": formatted_line
+                        "text": final_article
                     })
 
-            # ۳. مدیا با متن
+            # ۳. مدیا با کپشن طولانی
             elif media_id:
-                caption = self.SIGNATURE if (is_forwarded or not input_text) else f"{self.apply_tools(input_text)}\n\n{self.SIGNATURE}"
+                caption = self.SIGNATURE if (is_forwarded or not input_text) else self.prepare_final_text(input_text, is_caption=True)
                 messages.append({
                     "type": media_type,
                     "mediaId": media_id,
@@ -204,9 +257,9 @@ class Default(WorkerEntrypoint):
                     "text": None
                 })
 
-            # ۴. متن تکی
+            # ۴. متن تکی معمولی
             else:
-                formatted_text = self.SIGNATURE if is_forwarded else f"{self.apply_tools(input_text)}\n\n{self.SIGNATURE}"
+                formatted_text = self.SIGNATURE if is_forwarded else self.prepare_final_text(input_text, is_caption=False)
                 messages.append({
                     "type": "text",
                     "mediaId": None,
@@ -217,30 +270,41 @@ class Default(WorkerEntrypoint):
         total_posts = len(messages)
         success_count = 0
 
-        # دسته‌بندی در بسته‌های دقیقاً ۵ تایی
-        batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
-
-        for b_index, batch in enumerate(batches):
-            for m in batch:
-                ok = await self.send_message_with_smart_retry(token, channel_id, m)
-                if ok:
-                    success_count += 1
-
-                # فاصله کوتاه برای ارسال سریع ۵ پیام اول
-                await asyncio.sleep(self.BURST_INTERVAL)
-
-            # مکث بین هر بسته ۵ تایی
-            if b_index < len(batches) - 1:
-                await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
-
-        # ارسال یک پیام تایید در پایان
+        # اگر بیش از ۱ پیام باشد، قفل را فعال می‌کنیم
         if total_posts > 1:
-            report = (
-                f"✅ <b>عملیات ارسال به کانال به پایان رسید.</b>\n\n"
-                f"📊 <b>تعداد کل:</b> {total_posts} پست\n"
-                f"🚀 <b>ارسال موفق:</b> {success_count} پست در بسته‌های ۵ تایی با مکث ۴ ثانیه منتشر گردید."
-            )
-            await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
+            IS_SYSTEM_LOCKED = True
+            LOCK_EXPIRATION_TIME = time.time() + 90  # حداکثر ۹۰ ثانیه زمان انقضای امنیتی
+
+        try:
+            # تقسیم به بسته‌های دقیقاً ۵ تایی
+            batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
+
+            for b_index, batch in enumerate(batches):
+                for m in batch:
+                    ok = await self.send_message_with_smart_retry(token, channel_id, m)
+                    if ok:
+                        success_count += 1
+                    # فاصله یکنواخت ۰.۳ ثانیه‌ای
+                    await asyncio.sleep(self.MESSAGE_INTERVAL)
+
+                # مکث دقیق ۵ ثانیه‌ای بین بسته‌ها
+                if b_index < len(batches) - 1:
+                    await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
+
+            # ارسال پیام تایید در پایان
+            if total_posts > 1:
+                report = (
+                    f"✅ <b>عملیات ارسال به کانال به پایان رسید.</b>\n\n"
+                    f"📊 <b>تعداد کل:</b> {total_posts} پست\n"
+                    f"🚀 <b>ارسال موفق:</b> {success_count} پست در بسته‌های ۵ تایی با مکث ۵ ثانیه منتشر گردید.\n\n"
+                    f"🔓 <i>قفل سیستم باز شد؛ اکنون می‌توانید دستورات جدید ارسال کنید.</i>"
+                )
+                await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
+
+        finally:
+            # آزادسازی قفل در هر شرایطی
+            IS_SYSTEM_LOCKED = False
+            LOCK_EXPIRATION_TIME = 0
 
         return Response("OK")
 
@@ -280,8 +344,8 @@ class Default(WorkerEntrypoint):
             err_desc = res.get("description", "").lower()
             if "retry after" in err_desc:
                 match = re.search(r'retry after (\d+)', err_desc)
-                wait_sec = int(match.group(1)) if match else 4
-                await asyncio.sleep(min(wait_sec, 8))
+                wait_sec = int(match.group(1)) if match else 5
+                await asyncio.sleep(min(wait_sec, 6))
             else:
                 break
 
@@ -289,7 +353,8 @@ class Default(WorkerEntrypoint):
 
     async def process_channel_post(self, token, channel_id, post):
         text = post.get("text") or post.get("caption") or ""
-        final_content = f"{self.apply_tools(text)}\n\n{self.SIGNATURE}"
+        is_caption = post.get("caption") is not None
+        final_content = self.prepare_final_text(text, is_caption=is_caption)
         is_text = "text" in post and post["text"] is not None
         method = "editMessageText" if is_text else "editMessageCaption"
 
@@ -310,10 +375,10 @@ class Default(WorkerEntrypoint):
             f"📢 <b>کانال متصل:</b> <code>{channel_id}</code>\n"
             f"🌐 <b>دامنه ورکر:</b> <code>{base_url}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🚀 <b>وضعیت ربات:</b> کاملاً پایدار (ضد Flood)\n"
+            f"🚀 <b>وضعیت ربات:</b> کاملاً پایدار (دارای قفل هوشمند)\n"
             f"📊 <b>سقف هر راند:</b> تا {self.MAX_TOTAL_POSTS} پست همزمان\n"
-            f"⏱ <b>الگوریتم ارسال:</b> بسته‌های ۵ تایی با مکث ۴ ثانیه\n"
-            f"🏷 <b>امضای خودکار:</b> فعال روی تمام پست‌ها\n"
+            f"⏱ <b>الگوریتم ارسال:</b> بسته‌های ۵ تایی با مکث ۵ ثانیه\n"
+            f"🏷 <b>امضای خودکار:</b> فعال روی تمام پست‌ها و مقالات\n"
             f"🎥 <b>ویدیو نوت:</b> ارسال خام و بدون متن\n"
             f"🔗 <b>مبهم‌ساز لینک:</b> فعال (متن کلیک‌خور بدون پرانتز)\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
@@ -443,7 +508,7 @@ class Default(WorkerEntrypoint):
             </div>
             <div class="card">
                 <div class="label">⚡️ ساختار صف ارسال</div>
-                <div class="value">بسته‌های ۵ تایی (مکث ۴ ثانیه)</div>
+                <div class="value">بسته‌های ۵ تایی (مکث ۵ ثانیه)</div>
             </div>
         </div>
 

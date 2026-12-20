@@ -55,7 +55,8 @@ class Default(WorkerEntrypoint):
                     chat_id = str(message.get("chat", {}).get("id"))
                     from_id = str(message.get("from", {}).get("id"))
 
-                    if my_chat_id and from_id != my_chat_id:
+                    # احراز هویت ادمین
+                    if my_chat_id and from_id != my_chat_id and chat_id != my_chat_id:
                         return Response("OK")
 
                     text = (message.get("text") or "").strip()
@@ -64,10 +65,9 @@ class Default(WorkerEntrypoint):
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
                         return Response("OK")
 
-                    # شروع مجدد همزمان ری‌استارت هسته‌ای پروژه را انجام می‌دهد
-                    if text in ("/start", "❤️‍🔥 شروع مجدد", "/restart"):
-                        await self.telegram_call(bot_token, f"setWebhook?url={base_url}&drop_pending_updates=true")
-                        return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url, is_restarted=True)
+                    # باز کردن سریع و بدون قفل منوی استارت و شروع مجدد
+                    if text.startswith("/start") or text in ("❤️‍🔥 شروع مجدد", "/restart", "شروع مجدد", "منو"):
+                        return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url)
 
                     if text in ("/status", "📊 وضعیت و سلامت سیستم"):
                         return await self.send_status_report(bot_token, chat_id)
@@ -75,7 +75,7 @@ class Default(WorkerEntrypoint):
                     if text in ("/info", "🆔 شناسه‌ها و اطلاعات متصل"):
                         return await self.send_credentials_report(bot_token, channel_id, chat_id, from_id, base_url)
 
-                    # پردازش و ارسال صف با دسته‌های ۱۰ تایی و مکث ۵ ثانیه
+                    # پردازش و ارسال صف پست‌ها
                     return await self.handle_queue_upload(bot_token, channel_id, chat_id, message)
 
                 # ادیت خودکار پست در کانال
@@ -223,7 +223,7 @@ class Default(WorkerEntrypoint):
         success_count = 0
         last_error_desc = ""
 
-        # دسته‌بندی در بسته‌های ۱۰ تایی (شامل مقادیر باقی‌مانده مانند ۱۵ یا ۴۵)
+        # دسته‌بندی در بسته‌های ۱۰ تایی با مکث ۵ ثانیه
         batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
 
         for b_index, batch in enumerate(batches):
@@ -233,21 +233,18 @@ class Default(WorkerEntrypoint):
                     success_count += 1
                 else:
                     last_error_desc = err
-                    # در صورت برخورد با محدودیت تلگرام، صبر کوتاه و تلاش دوباره
                     if "retry after" in err.lower():
                         await asyncio.sleep(4)
                         retry_ok, _ = await self.send_single_message(token, channel_id, m)
                         if retry_ok:
                             success_count += 1
 
-                # فاصله ۲۵۰ میلی‌ثانیه‌ای بین هر پست برای جلوگیری از خطای Flood
                 await asyncio.sleep(0.25)
 
-            # مکث دقیق ۵ ثانیه‌ای بین هر دسته ۱۰ تایی
             if b_index < len(batches) - 1:
                 await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
 
-        # مدیریت تاییدیه: فقط در صورت ارسال گروهی پیام گزارش ارسال شود
+        # ارسال پیام تایید تنها در صورتی که بیش از ۱ پست ارسال شده باشد
         if total_posts > 1:
             if success_count > 0:
                 report = f"✅ <b>عملیات ارسال {success_count} از {total_posts} پست با موفقیت انجام شد.</b>"
@@ -319,11 +316,9 @@ class Default(WorkerEntrypoint):
         }
         await self.telegram_call(token, method, body)
 
-    async def send_admin_panel(self, token, channel_id, chat_id, admin_id, base_url, is_restarted=False):
-        restart_banner = "⚡️ <b>هسته سیستم ری‌استارت شد و صف پیام‌های معلق با موفقیت پاک‌سازی گردید.</b>\n━━━━━━━━━━━━━━━━━━━━━\n" if is_restarted else ""
-        
+    # باز کردن تضمینی و سریع پنل مدیریت
+    async def send_admin_panel(self, token, channel_id, chat_id, admin_id, base_url):
         admin_msg = (
-            f"{restart_banner}"
             f"⚡️ <b>پنل مدیریت هوشمند Yoshik Engine v2.0</b> ⚡️\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 <b>شناسه ادمین:</b> <code>{admin_id}</code>\n"
@@ -347,7 +342,15 @@ class Default(WorkerEntrypoint):
             "resize_keyboard": True
         }
         body = {"chat_id": chat_id, "text": admin_msg, "parse_mode": "HTML", "reply_markup": keyboard}
-        await self.telegram_call(token, "sendMessage", body)
+        
+        # ارسال اصلی
+        res = await self.telegram_call(token, "sendMessage", body)
+        
+        # سیستم Fallback: اگر تلگرام به تگ‌های HTML ایراد گرفت، به صورت متن ساده ارسال شود
+        if not res.get("ok"):
+            body.pop("parse_mode", None)
+            await self.telegram_call(token, "sendMessage", body)
+
         return Response("OK")
 
     async def send_status_report(self, token, chat_id):

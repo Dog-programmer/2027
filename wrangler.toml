@@ -1,11 +1,10 @@
 name = "bale-bot-relay"
-main = "entry.py"
+main = "index.js"
 compatibility_date = "2026-12-18"
-compatibility_flags = ["python_workers"]
 
 [vars]
 ALLOWED_CHAT_ID = "744546195"
 BALE_BOT_TOKEN = "1498200822:1pDL8gxPJG997hDZZoWdYl9lwONi4v5ZUBQ"
 GITHUB_REPO = "Dog-programmer/2027"
 WORKFLOW_FILE = "bale_bot.yml"
-GITHUB_PAT = "ghs_15368_eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRobmQiLCJjdHgiOiJmRUZzdkZtb0lFM3VxaEt5ejlWZTlLSnVLM2Y4U1ZCdnIxS0IwaDhiaVdna3pvMURCU0xabVlFIiwiZXhwIjoxNzk3ODA3MjAzLCJpYXQiOjE3OTc4MDM2MDMsImlzcyI6ImdpdGh1YiIsImp0aSI6IjgwMGY1NWE4LTcyMGMtNDgyMC1iM2RjLWIxYTk2ZGM3NmQ4ZCIsInZlciI6M30.4EjoZkaX3f_2-m-j1x9qZ6z5BYNxyueXqcdrpvrH3tdsUZlidd5vP8k9oftJ1xaTiiwh3Tllo4XiX_TOev-4Gg"
+GITHUB_PAT = "ghs_15368_eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRobmQiLCJjdHgiOiJvSzUyazNPZUxiVE85NzFEVEhneTZ3N2F0Slc5d01jZUQ5NFhYNEdXdldkRW9hZzB1ZlJkbkdFIiwiZXhwIjoxNzk3ODA3MzkxLCJpYXQiOjE3OTc4MDM3OTEsImlzcyI6ImdpdGh1YiIsImp0aSI6ImQwMDY4NjU1LThiY2MtNDExOS05YmFkLWRiYmFmZWNjZDk1NCIsInZlciI6M30.yJrgd4K5eMQvXZ-KLlMUwuYft78C5rIb_uNKSrKWrKEbKHqiWHmH6fIxeAuIQUU9qajh_4DEPC09b-sIULTHyg"

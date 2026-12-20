@@ -8,14 +8,9 @@ from workers import WorkerEntrypoint, Response, fetch
 class Default(WorkerEntrypoint):
     VERSION = "2.0 (Yoshik-2025 Core)"
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
-    PROMO = (
-        "⚡️ <b>دوستانی که دنبال وی‌پی‌ان V2Ray رایگان هستند!</b> ⚡️\n\n"
-        "🌀 اتصال پرسرعت از طریق ربات اختصاصی:\n👇👇👇\n"
-        "🤖 @Yoshik_2025BOT 👈\n\n"
-        "✨ <i>با یوشیک، همیشه متصل بمانید...</i> ✨"
-    )
     MAX_TOTAL_POSTS = 50
     BATCH_SIZE = 10
+    BATCH_PAUSE_SECONDS = 5  # مکث ۵ ثانیه‌ای بین هر ۱۰ ارسال
 
     async def fetch(self, request):
         try:
@@ -31,7 +26,7 @@ class Default(WorkerEntrypoint):
             path = parsed_url.path
 
             # =========================================================
-            # الف) اندپوینت‌های داشبورد وب (JSON & HTML)
+            # ۱. درخواست‌های داشبورد وب
             # =========================================================
             if request.method == "GET":
                 if path == "/api/webhook-info":
@@ -42,12 +37,11 @@ class Default(WorkerEntrypoint):
                     res = await self.telegram_call(bot_token, f"setWebhook?url={base_url}&drop_pending_updates=true")
                     return Response(json.dumps(res, ensure_ascii=False, indent=2), headers={"Content-Type": "application/json; charset=utf-8"})
 
-                # نمایش داشبورد وب با تم تاریک ملایم و سازگار با شب
                 html = self.render_web_dashboard(base_url, channel_id, my_chat_id, self.VERSION)
                 return Response(html, headers={"Content-Type": "text/html; charset=utf-8"})
 
             # =========================================================
-            # ب) دریافت رویدادهای تلگرام (POST)
+            # ۲. دریافت پیام‌های تلگرام (POST)
             # =========================================================
             if request.method == "POST":
                 req_text = await request.text()
@@ -61,33 +55,27 @@ class Default(WorkerEntrypoint):
                     chat_id = str(message.get("chat", {}).get("id"))
                     from_id = str(message.get("from", {}).get("id"))
 
-                    # احراز هویت ادمین
                     if my_chat_id and from_id != my_chat_id:
                         return Response("OK")
 
                     text = (message.get("text") or "").strip()
 
-                    # نادیده گرفتن ایموجی تیک برای جلوگیری از باگ
+                    # پیشگیری از باگ تیک سبز
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
                         return Response("OK")
 
-                    # منوی اصلی
-                    if text in ("/start", "❤️‍🔥 شروع مجدد"):
-                        return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url)
+                    # شروع مجدد همزمان ری‌استارت هسته‌ای پروژه را انجام می‌دهد
+                    if text in ("/start", "❤️‍🔥 شروع مجدد", "/restart"):
+                        await self.telegram_call(bot_token, f"setWebhook?url={base_url}&drop_pending_updates=true")
+                        return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url, is_restarted=True)
 
-                    # استعلام وضعیت
                     if text in ("/status", "📊 وضعیت و سلامت سیستم"):
                         return await self.send_status_report(bot_token, chat_id)
 
-                    # نمایش شناسه‌ها به صورت تفکیک‌شده
                     if text in ("/info", "🆔 شناسه‌ها و اطلاعات متصل"):
                         return await self.send_credentials_report(bot_token, channel_id, chat_id, from_id, base_url)
 
-                    # ری‌استارت هسته‌ای پروژه
-                    if text in ("/restart", "🔄 ری‌استارت هسته‌ای پروژه"):
-                        return await self.execute_core_restart(bot_token, chat_id, base_url)
-
-                    # پردازش ارسال صف با محدودیت ۵۰ تایی
+                    # پردازش و ارسال صف با دسته‌های ۱۰ تایی و مکث ۵ ثانیه
                     return await self.handle_queue_upload(bot_token, channel_id, chat_id, message)
 
                 # ادیت خودکار پست در کانال
@@ -120,15 +108,15 @@ class Default(WorkerEntrypoint):
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    # مبهم‌سازی تمیز بدون پرانتز ()
+    # سیستم مبهم‌ساز لینک (بدون پرانتز اضافی)
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
 
-        # حذف پرانتزها از دور لینک در صورتی که کاربر لینک را داخل () گذاشته باشد
+        # حذف پرانتز در صورتی که کاربر لینک را داخل () قرار داده باشد
         text = re.sub(r'[\{\(]\s*(https?://[^\s\)\}\<\>]+)\s*[\}\)]', r'\1', text)
 
-        # تبدیل لینک‌ها به متن کلیک‌خور بدون پرانتز
+        # تبدیل لینک‌ها به متن هایپرلینک بدون پرانتز
         def replace_url(match):
             full = match.group(0)
             url = match.group(2)
@@ -138,7 +126,7 @@ class Default(WorkerEntrypoint):
 
         text = re.sub(r'(href=")?(https?://[^\s\)\}\<\>]+)', replace_url, text)
 
-        # تبدیل متون غیرلینکی داخل پرانتز به اسپویلر تار تلگرام
+        # تار کردن متون غیر لینکی داخل پرانتز
         text = re.sub(r'[\{\(](?!<a href)([\s\S]+?)[\}\)]', r'<tg-spoiler>\1</tg-spoiler>', text)
         return text
 
@@ -149,7 +137,7 @@ class Default(WorkerEntrypoint):
 
         is_video_note = bool(msg.get("video_note"))
 
-        # ویدیو دایره‌ای (بدون هیچ متن یا واترمارک)
+        # ویدیوی دایره‌ای (بدون هیچ واتر‌مارک یا متنی)
         if is_video_note:
             messages.append({
                 "type": "video_note",
@@ -172,11 +160,11 @@ class Default(WorkerEntrypoint):
             if num_match:
                 count = int(num_match.group(1))
 
-                # شرط سقف: اگر بیشتر از ۵۰ بود رد شود
+                # بررسی سقف ۵۰ تایی
                 if count > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> سقف مجاز حداکثر ۵۰ پست است!\n\n"
-                        f"شما درخواست ارسال <b>{count}</b> پست داده‌اید که بیش از حد مجاز است. لطفاً عددی بین ۱ تا ۵۰ ارسال کنید."
+                        f"شما درخواست ارسال <b>{count}</b> پست داده‌اید. لطفاً عددی بین ۱ تا ۵۰ ارسال کنید."
                     )
                     await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": err_msg, "parse_mode": "HTML"})
                     return Response("OK")
@@ -185,15 +173,15 @@ class Default(WorkerEntrypoint):
                     messages.append({
                         "type": media_type,
                         "mediaId": media_id,
-                        "caption": self.PROMO,
-                        "text": None if media_id else self.PROMO
+                        "caption": self.SIGNATURE,
+                        "text": None if media_id else self.SIGNATURE
                     })
 
             # حالت ۲: لیست چند خطی
             elif "\n" in input_text and not media_id:
                 lines = [l for l in input_text.split("\n") if l.strip()]
 
-                # شرط سقف خطوط: اگر بیش از ۵۰ خط بود رد شود
+                # بررسی سقف ۵۰ خطی
                 if len(lines) > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> تعداد خطوط ارسالی ({len(lines)} خط) بیشتر از سقف مجاز (۵۰ خط) است.\n\n"
@@ -235,38 +223,46 @@ class Default(WorkerEntrypoint):
         success_count = 0
         last_error_desc = ""
 
-        # ارسال در بسته‌های ۱۰ تایی
-        for i in range(0, total_posts, self.BATCH_SIZE):
-            batch = messages[i:i + self.BATCH_SIZE]
-            tasks = [self.send_single_message(token, channel_id, m) for m in batch]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for ok, err in results:
+        # دسته‌بندی در بسته‌های ۱۰ تایی (شامل مقادیر باقی‌مانده مانند ۱۵ یا ۴۵)
+        batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
+
+        for b_index, batch in enumerate(batches):
+            for m in batch:
+                ok, err = await self.send_single_message(token, channel_id, m)
                 if ok:
                     success_count += 1
-                elif err:
+                else:
                     last_error_desc = err
+                    # در صورت برخورد با محدودیت تلگرام، صبر کوتاه و تلاش دوباره
+                    if "retry after" in err.lower():
+                        await asyncio.sleep(4)
+                        retry_ok, _ = await self.send_single_message(token, channel_id, m)
+                        if retry_ok:
+                            success_count += 1
 
-            if i + self.BATCH_SIZE < total_posts:
-                await asyncio.sleep(0.5)
+                # فاصله ۲۵۰ میلی‌ثانیه‌ای بین هر پست برای جلوگیری از خطای Flood
+                await asyncio.sleep(0.25)
 
-        # مدیریت پیام تایید: جلوگیری از اسپم در پست‌های تکی
+            # مکث دقیق ۵ ثانیه‌ای بین هر دسته ۱۰ تایی
+            if b_index < len(batches) - 1:
+                await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
+
+        # مدیریت تاییدیه: فقط در صورت ارسال گروهی پیام گزارش ارسال شود
         if total_posts > 1:
             if success_count > 0:
-                report = f"✅ <b>عملیات ارسال {success_count} پست با موفقیت به کانال انجام شد.</b>"
+                report = f"✅ <b>عملیات ارسال {success_count} از {total_posts} پست با موفقیت انجام شد.</b>"
             else:
                 report = (
                     f"❌ <b>خطا در ارسال به کانال!</b>\n\n"
-                    f"⚠️ <b>علت خطا:</b> <i>{last_error_desc}</i>\n\n"
-                    f"💡 <b>راهنما:</b> لطفاً مطمئن شوید ربات در کانال <b>ادمین</b> است و دسترسی <b>Post Messages</b> دارد."
+                    f"⚠️ <b>پیام تلگرام:</b> <i>{last_error_desc}</i>\n\n"
+                    f"💡 اطمینان حاصل کنید ربات در کانال <b>ادمین</b> بوده و دسترسی <b>Post Messages</b> دارد."
                 )
             await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
 
-        # اگر پست تکی بود و با خطا مواجه شد، علت خطا را اطلاع بده
         elif total_posts == 1 and success_count == 0:
             report = (
                 f"❌ <b>ارسال به کانال ناموفق بود!</b>\n\n"
-                f"⚠️ <b>پیام خطا از تلگرام:</b> <i>{last_error_desc}</i>\n\n"
-                f"💡 بررسی کنید که ربات در کانال ادمین با دسترسی ارسال پیام باشد."
+                f"⚠️ <b>علت:</b> <i>{last_error_desc}</i>"
             )
             await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
 
@@ -310,7 +306,7 @@ class Default(WorkerEntrypoint):
 
     async def process_channel_post(self, token, channel_id, post):
         text = post.get("text") or post.get("caption") or ""
-        final_content = self.PROMO if text.strip() == "1" else f"{self.apply_tools(text)}\n\n{self.SIGNATURE}"
+        final_content = f"{self.apply_tools(text)}\n\n{self.SIGNATURE}"
         is_text = "text" in post and post["text"] is not None
         method = "editMessageText" if is_text else "editMessageCaption"
 
@@ -323,28 +319,30 @@ class Default(WorkerEntrypoint):
         }
         await self.telegram_call(token, method, body)
 
-    async def send_admin_panel(self, token, channel_id, chat_id, admin_id, base_url):
+    async def send_admin_panel(self, token, channel_id, chat_id, admin_id, base_url, is_restarted=False):
+        restart_banner = "⚡️ <b>هسته سیستم ری‌استارت شد و صف پیام‌های معلق با موفقیت پاک‌سازی گردید.</b>\n━━━━━━━━━━━━━━━━━━━━━\n" if is_restarted else ""
+        
         admin_msg = (
+            f"{restart_banner}"
             f"⚡️ <b>پنل مدیریت هوشمند Yoshik Engine v2.0</b> ⚡️\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 <b>شناسه ادمین:</b> <code>{admin_id}</code>\n"
             f"📢 <b>کانال متصل:</b> <code>{channel_id}</code>\n"
             f"🌐 <b>دامنه ورکر:</b> <code>{base_url}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🚀 <b>وضعیت ربات:</b> کاملاً پایدار (بدون قطعی)\n"
+            f"🚀 <b>وضعیت ربات:</b> کاملاً پایدار (ضد Flood)\n"
             f"📊 <b>سقف هر راند:</b> تا {self.MAX_TOTAL_POSTS} پست همزمان\n"
-            f"📦 <b>دسته‌بندی ارسال:</b> بسته‌های ۱۰ تایی خودکار\n"
-            f"🛡 <b>سیستم ضد Flood:</b> فعال (ضد ارور 429)\n"
-            f"🏷 <b>واترمارک خودکار:</b> فعال روی تصاویر و متون\n"
-            f"🎥 <b>ویدیو نوت (دایره‌ای):</b> ارسال خام و بدون متن\n"
-            f"🔗 <b>مبهم‌ساز لینک:</b> فعال (بدون پرانتز)\n"
+            f"⏱ <b>الگوریتم ارسال:</b> دسته‌های ۱۰ تایی با مکث ۵ ثانیه\n"
+            f"🏷 <b>امضای خودکار:</b> فعال روی تمام پست‌ها\n"
+            f"🎥 <b>ویدیو نوت:</b> ارسال خام و بدون متن\n"
+            f"🔗 <b>مبهم‌ساز لینک:</b> فعال (متن کلیک‌خور بدون پرانتز)\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💡 <i>گزینه مورد نظر خود را از دکمه‌های زیر انتخاب کنید:</i>"
+            f"💡 <i>گزینه مورد نظر خود را انتخاب کنید:</i>"
         )
         keyboard = {
             "keyboard": [
                 [{"text": "❤️‍🔥 شروع مجدد"}, {"text": "📊 وضعیت و سلامت سیستم"}],
-                [{"text": "🆔 شناسه‌ها و اطلاعات متصل"}, {"text": "🔄 ری‌استارت هسته‌ای پروژه"}]
+                [{"text": "🆔 شناسه‌ها و اطلاعات متصل"}]
             ],
             "resize_keyboard": True
         }
@@ -386,23 +384,6 @@ class Default(WorkerEntrypoint):
         await self.telegram_call(token, "sendMessage", {"chat_id": chat_id, "text": report, "parse_mode": "HTML"})
         return Response("OK")
 
-    async def execute_core_restart(self, token, chat_id, base_url):
-        res = await self.telegram_call(token, f"setWebhook?url={base_url}&drop_pending_updates=true")
-        if res.get("ok"):
-            text = (
-                "⚡️ <b>ری‌استارت هسته‌ای پروژه با موفقیت انجام شد!</b>\n"
-                "━━━━━━━━━━━━━━━━━━━━━\n"
-                "🧹 صف پیام‌های معلق تلگرام با موفقیت پاک‌سازی شد.\n"
-                "🔄 اتصال وب‌هوک با دامنه همگام گردید.\n"
-                "✅ ربات با بالاترین راندمان آماده دریافت دستورات است."
-            )
-        else:
-            text = f"❌ خطا در ری‌استارت هسته‌ای: {res.get('description')}"
-
-        await self.telegram_call(token, "sendMessage", {"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
-        return Response("OK")
-
-    # داشبورد وب با تم تاریک ملایم و نمایشگر JSON شیک
     def render_web_dashboard(self, base_url, channel_id, admin_id, version):
         return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -422,8 +403,6 @@ class Default(WorkerEntrypoint):
             --btn-primary: #0284c7;
             --btn-hover: #0369a1;
             --console-bg: #030712;
-            --json-key: #7dd3fc;
-            --json-string: #86efac;
         }}
         [data-theme="light"] {{
             --bg: #f8fafc;
@@ -436,8 +415,6 @@ class Default(WorkerEntrypoint):
             --btn-primary: #0284c7;
             --btn-hover: #0369a1;
             --console-bg: #1e293b;
-            --json-key: #38bdf8;
-            --json-string: #4ade80;
         }}
         * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Tahoma, sans-serif; }}
         body {{ background: var(--bg); color: var(--text-main); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }}
@@ -481,8 +458,8 @@ class Default(WorkerEntrypoint):
                 <div class="value">{admin_id}</div>
             </div>
             <div class="card">
-                <div class="label">⚡️ ظرفیت صف ارسال</div>
-                <div class="value">حداکثر ۵۰ پست (بسته‌های ۱۰ تایی)</div>
+                <div class="label">⚡️ ساختار صف ارسال</div>
+                <div class="value">بسته‌های ۱۰ تایی (مکث ۵ ثانیه)</div>
             </div>
         </div>
 
@@ -493,7 +470,7 @@ class Default(WorkerEntrypoint):
 
         <div class="label" style="margin-bottom: 6px;">📋 خروجی زنده لاگ و وضعیت تلگرام (JSON Output):</div>
         <div class="console-wrap">
-            <pre class="console" id="logBox">// سیستم فعال و آماده است. برای مشاهده جزئیات روی دکمه استعلام لاگ کلیک کنید...</pre>
+            <pre class="console" id="logBox">// سیستم فعال است. برای مشاهده وضعیت روی دکمه استعلام کلیک کنید...</pre>
         </div>
 
         <div class="footer">Cloudflare Workers Python Runtime | Yoshik-2025 Core Engine</div>
@@ -523,7 +500,7 @@ class Default(WorkerEntrypoint):
 
         async function fetchLogs() {{
             const box = document.getElementById('logBox');
-            box.textContent = '> در حال دریافت آخرین وضعیت زنده از سرورهای تلگرام...';
+            box.textContent = '> در حال دریافت وضعیت زنده از سرورهای تلگرام...';
             try {{
                 const res = await fetch('/api/webhook-info');
                 const data = await res.json();

@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (پایداری هسته‌ای مطلق)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (بهینه‌سازی ۱۰۰٪ قطعی)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - بهینه‌سازی هاست، حافظه Swap، تخصیص ۵۰ گیگابایت هارد و سیستم
+      - name: 📦 مرحله ۱ از ۲ - بهینه‌سازی هاست، اجبار Swap شانزده گیگابایتی، هارد ۵۰ گیگ و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -82,14 +82,19 @@ jobs:
               log("✅", "بهینه‌سازی فضا", "فضای فیزیکی هاست با موفقیت پاک‌سازی و آماده شد.")
 
           def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "در حال ایجاد و فعال‌سازی ۱۶ گیگابایت فضای Swap جهت پایداری مطلق...")
+              log("💾", "حافظه مجازی", "بازنشانی و ساخت اجباری ۱۶ گیگابایت فضای Swap (جایگزین پیش‌فرض رانر)...")
               swap_path = Path("/swapfile")
-              if not swap_path.exists():
-                  run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=False)
-                  run_cmd(["chmod", "600", str(swap_path)], use_sudo=True, check=False)
-                  run_cmd(["mkswap", str(swap_path)], use_sudo=True, check=False)
-                  run_cmd(["swapon", str(swap_path)], use_sudo=True, check=False)
-                  log("✅", "حافظه مجازی", "فضای ۱۶ گیگابایتی Swap با موفقیت فعال شد.")
+              try:
+                  run_cmd(["swapoff", str(swap_path)], use_sudo=True, check=False, capture_output=True)
+              except Exception:
+                  pass
+              
+              swap_path.unlink(missing_ok=True)
+              run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=True)
+              run_cmd(["chmod", "600", str(swap_path)], use_sudo=True, check=True)
+              run_cmd(["mkswap", str(swap_path)], use_sudo=True, check=True)
+              run_cmd(["swapon", str(swap_path)], use_sudo=True, check=True)
+              log("✅", "حافظه مجازی", "فضای دقیقاً ۱۶ گیگابایتی Swap با موفقیت جایگزین و فعال شد.")
 
           def purge_previous_workflow_runs() -> None:
               token = os.environ.get("GH_TOKEN", "")
@@ -235,7 +240,7 @@ jobs:
                   "config_dir": str(config_dir),
               }
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
-              log("✅", "پایان مرحله ۱", "آماده‌سازی سیستم، پاک‌سازی هاست و تخصیص ۵۰ گیگابایت فضا روی مسیر Downloads انجام شد.")
+              log("✅", "پایان مرحله ۱", "آماده‌سازی سیستم، پاک‌سازی هاست، ساخت Swap شانزده گیگابایتی و تخصیص ۵۰ گیگابایت فضا انجام شد.")
               return 0
 
           if __name__ == "__main__":
@@ -628,6 +633,3 @@ jobs:
 
           if __name__ == "__main__":
               sys.exit(main())
-          EOF
-          export PYTHONIOENCODING=utf-8
-          exec python3 -u /tmp/step2_launch.py

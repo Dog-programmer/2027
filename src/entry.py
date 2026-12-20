@@ -10,7 +10,8 @@ class Default(WorkerEntrypoint):
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
     MAX_TOTAL_POSTS = 50
     BATCH_SIZE = 10
-    BATCH_PAUSE_SECONDS = 5  # مکث ۵ ثانیه‌ای بین هر ۱۰ ارسال
+    BATCH_PAUSE_SECONDS = 5  # ۵ ثانیه مکث بین هر دسته ۱۰ تایی
+    MESSAGE_INTERVAL = 0.5   # نیم ثانیه فاصله بین تک‌تک پیام‌ها جهت ضد Flood کامل
 
     async def fetch(self, request):
         try:
@@ -26,7 +27,7 @@ class Default(WorkerEntrypoint):
             path = parsed_url.path
 
             # =========================================================
-            # ۱. درخواست‌های داشبورد وب
+            # ۱. داشبورد وب
             # =========================================================
             if request.method == "GET":
                 if path == "/api/webhook-info":
@@ -55,7 +56,6 @@ class Default(WorkerEntrypoint):
                     chat_id = str(message.get("chat", {}).get("id"))
                     from_id = str(message.get("from", {}).get("id"))
 
-                    # احراز هویت ادمین
                     if my_chat_id and from_id != my_chat_id and chat_id != my_chat_id:
                         return Response("OK")
 
@@ -65,7 +65,7 @@ class Default(WorkerEntrypoint):
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
                         return Response("OK")
 
-                    # باز کردن سریع و بدون قفل منوی استارت و شروع مجدد
+                    # منوی اصلی و شروع مجدد
                     if text.startswith("/start") or text in ("❤️‍🔥 شروع مجدد", "/restart", "شروع مجدد", "منو"):
                         return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url)
 
@@ -75,7 +75,7 @@ class Default(WorkerEntrypoint):
                     if text in ("/info", "🆔 شناسه‌ها و اطلاعات متصل"):
                         return await self.send_credentials_report(bot_token, channel_id, chat_id, from_id, base_url)
 
-                    # پردازش و ارسال صف پست‌ها
+                    # پردازش و ارسال صف
                     return await self.handle_queue_upload(bot_token, channel_id, chat_id, message)
 
                 # ادیت خودکار پست در کانال
@@ -108,12 +108,12 @@ class Default(WorkerEntrypoint):
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    # سیستم مبهم‌ساز لینک (بدون پرانتز اضافی)
+    # مبهم‌سازی لینک‌ها بدون هیچ پرانتز اضافی
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
 
-        # حذف پرانتز در صورتی که کاربر لینک را داخل () قرار داده باشد
+        # حذف پرانتز در صورتی که کاربر لینک را داخل () گذاشته باشد
         text = re.sub(r'[\{\(]\s*(https?://[^\s\)\}\<\>]+)\s*[\}\)]', r'\1', text)
 
         # تبدیل لینک‌ها به متن هایپرلینک بدون پرانتز
@@ -126,7 +126,7 @@ class Default(WorkerEntrypoint):
 
         text = re.sub(r'(href=")?(https?://[^\s\)\}\<\>]+)', replace_url, text)
 
-        # تار کردن متون غیر لینکی داخل پرانتز
+        # تار کردن متون غیرلینکی داخل پرانتز
         text = re.sub(r'[\{\(](?!<a href)([\s\S]+?)[\}\)]', r'<tg-spoiler>\1</tg-spoiler>', text)
         return text
 
@@ -137,7 +137,7 @@ class Default(WorkerEntrypoint):
 
         is_video_note = bool(msg.get("video_note"))
 
-        # ویدیوی دایره‌ای (بدون هیچ واتر‌مارک یا متنی)
+        # ویدیو دایره‌ای (بدون متن و بدون واترمارک)
         if is_video_note:
             messages.append({
                 "type": "video_note",
@@ -155,12 +155,12 @@ class Default(WorkerEntrypoint):
             elif msg.get("document"):
                 media_id = msg["document"]["file_id"]
 
-            # حالت ۱: عدد تکرار
+            # ۱. ارسال بر اساس عدد تکرار
             num_match = re.match(r"^(\d+)$", input_text.strip())
             if num_match:
                 count = int(num_match.group(1))
 
-                # بررسی سقف ۵۰ تایی
+                # شرط سقف ۵۰ تایی
                 if count > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> سقف مجاز حداکثر ۵۰ پست است!\n\n"
@@ -177,11 +177,10 @@ class Default(WorkerEntrypoint):
                         "text": None if media_id else self.SIGNATURE
                     })
 
-            # حالت ۲: لیست چند خطی
+            # ۲. لیست چند خطی
             elif "\n" in input_text and not media_id:
                 lines = [l for l in input_text.split("\n") if l.strip()]
 
-                # بررسی سقف ۵۰ خطی
                 if len(lines) > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> تعداد خطوط ارسالی ({len(lines)} خط) بیشتر از سقف مجاز (۵۰ خط) است.\n\n"
@@ -199,7 +198,7 @@ class Default(WorkerEntrypoint):
                         "text": formatted_line
                     })
 
-            # حالت ۳: مدیا به همراه متن
+            # ۳. مدیا با متن
             elif media_id:
                 caption = self.SIGNATURE if (is_forwarded or not input_text) else f"{self.apply_tools(input_text)}\n\n{self.SIGNATURE}"
                 messages.append({
@@ -209,7 +208,7 @@ class Default(WorkerEntrypoint):
                     "text": None
                 })
 
-            # حالت ۴: متن تکی
+            # ۴. متن تکی
             else:
                 formatted_text = self.SIGNATURE if is_forwarded else f"{self.apply_tools(input_text)}\n\n{self.SIGNATURE}"
                 messages.append({
@@ -221,85 +220,79 @@ class Default(WorkerEntrypoint):
 
         total_posts = len(messages)
         success_count = 0
-        last_error_desc = ""
 
-        # دسته‌بندی در بسته‌های ۱۰ تایی با مکث ۵ ثانیه
+        # تقسیم به دسته‌های دقیقاً ۱۰ تایی
         batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
 
         for b_index, batch in enumerate(batches):
             for m in batch:
-                ok, err = await self.send_single_message(token, channel_id, m)
+                # ارسال هوشمند همراه با مدیریت خودکار Flood
+                ok = await self.send_message_with_smart_retry(token, channel_id, m)
                 if ok:
                     success_count += 1
-                else:
-                    last_error_desc = err
-                    if "retry after" in err.lower():
-                        await asyncio.sleep(4)
-                        retry_ok, _ = await self.send_single_message(token, channel_id, m)
-                        if retry_ok:
-                            success_count += 1
 
-                await asyncio.sleep(0.25)
+                # فاصله نیم ثانیه‌ای استاندارد تلگرام بین پیام‌ها
+                await asyncio.sleep(self.MESSAGE_INTERVAL)
 
+            # مکث دقیق ۵ ثانیه‌ای بین هر دسته ۱۰ تایی
             if b_index < len(batches) - 1:
                 await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
 
-        # ارسال پیام تایید تنها در صورتی که بیش از ۱ پست ارسال شده باشد
+        # ارسال فقط یک پیام خلاصه در پایان کار
         if total_posts > 1:
-            if success_count > 0:
-                report = f"✅ <b>عملیات ارسال {success_count} از {total_posts} پست با موفقیت انجام شد.</b>"
-            else:
-                report = (
-                    f"❌ <b>خطا در ارسال به کانال!</b>\n\n"
-                    f"⚠️ <b>پیام تلگرام:</b> <i>{last_error_desc}</i>\n\n"
-                    f"💡 اطمینان حاصل کنید ربات در کانال <b>ادمین</b> بوده و دسترسی <b>Post Messages</b> دارد."
-                )
-            await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
-
-        elif total_posts == 1 and success_count == 0:
             report = (
-                f"❌ <b>ارسال به کانال ناموفق بود!</b>\n\n"
-                f"⚠️ <b>علت:</b> <i>{last_error_desc}</i>"
+                f"✅ <b>عملیات ارسال به کانال به پایان رسید.</b>\n\n"
+                f"📊 <b>تعداد کل:</b> {total_posts} پست\n"
+                f"🚀 <b>ارسال موفق:</b> {success_count} پست در دسته‌های ۱۰ تایی با مکث ۵ ثانیه منتشر گردید."
             )
             await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
 
         return Response("OK")
 
-    async def send_single_message(self, token, channel_id, message):
-        body = {
-            "chat_id": channel_id,
-            "disable_web_page_preview": True
-        }
-        method = "sendMessage"
+    # ارسال هوشمند و بدون نمایش ارور در صورت برخورد با محدودیت موقت تلگرام
+    async def send_message_with_smart_retry(self, token, channel_id, message):
+        for attempt in range(3):
+            body = {
+                "chat_id": channel_id,
+                "disable_web_page_preview": True
+            }
+            method = "sendMessage"
 
-        if message["type"] == "video_note" and message.get("mediaId"):
-            method = "sendVideoNote"
-            body["video_note"] = message["mediaId"]
+            if message["type"] == "video_note" and message.get("mediaId"):
+                method = "sendVideoNote"
+                body["video_note"] = message["mediaId"]
+            else:
+                body["parse_mode"] = "HTML"
+                if message["type"] == 'photo' and message.get("mediaId"):
+                    method = "sendPhoto"
+                    body["photo"] = message["mediaId"]
+                    if message.get("caption"): body["caption"] = message["caption"]
+                elif message["type"] == 'video' and message.get("mediaId"):
+                    method = "sendVideo"
+                    body["video"] = message["mediaId"]
+                    if message.get("caption"): body["caption"] = message["caption"]
+                elif message["type"] == 'document' and message.get("mediaId"):
+                    method = "sendDocument"
+                    body["document"] = message["mediaId"]
+                    if message.get("caption"): body["caption"] = message["caption"]
+                else:
+                    body["text"] = message.get("text") or message.get("caption") or "پیام بدون متن"
+
             res = await self.telegram_call(token, method, body)
-            return res.get("ok", False), res.get("description", "")
 
-        body["parse_mode"] = "HTML"
+            if res.get("ok"):
+                return True
 
-        if message["type"] == 'photo' and message.get("mediaId"):
-            method = "sendPhoto"
-            body["photo"] = message["mediaId"]
-            if message.get("caption"):
-                body["caption"] = message["caption"]
-        elif message["type"] == 'video' and message.get("mediaId"):
-            method = "sendVideo"
-            body["video"] = message["mediaId"]
-            if message.get("caption"):
-                body["caption"] = message["caption"]
-        elif message["type"] == 'document' and message.get("mediaId"):
-            method = "sendDocument"
-            body["document"] = message["mediaId"]
-            if message.get("caption"):
-                body["caption"] = message["caption"]
-        else:
-            body["text"] = message.get("text") or message.get("caption") or "پیام بدون متن"
+            err_desc = res.get("description", "").lower()
+            # اگر تلگرام گفت صبر کنید، ربات در سکوت و خودکار صبر می‌کند و دوباره ارسال می‌کند
+            if "retry after" in err_desc:
+                match = re.search(r'retry after (\d+)', err_desc)
+                wait_sec = int(match.group(1)) if match else 5
+                await asyncio.sleep(min(wait_sec, 10))
+            else:
+                break
 
-        res = await self.telegram_call(token, method, body)
-        return res.get("ok", False), res.get("description", "")
+        return False
 
     async def process_channel_post(self, token, channel_id, post):
         text = post.get("text") or post.get("caption") or ""
@@ -316,7 +309,6 @@ class Default(WorkerEntrypoint):
         }
         await self.telegram_call(token, method, body)
 
-    # باز کردن تضمینی و سریع پنل مدیریت
     async def send_admin_panel(self, token, channel_id, chat_id, admin_id, base_url):
         admin_msg = (
             f"⚡️ <b>پنل مدیریت هوشمند Yoshik Engine v2.0</b> ⚡️\n"
@@ -342,11 +334,7 @@ class Default(WorkerEntrypoint):
             "resize_keyboard": True
         }
         body = {"chat_id": chat_id, "text": admin_msg, "parse_mode": "HTML", "reply_markup": keyboard}
-        
-        # ارسال اصلی
         res = await self.telegram_call(token, "sendMessage", body)
-        
-        # سیستم Fallback: اگر تلگرام به تگ‌های HTML ایراد گرفت، به صورت متن ساده ارسال شود
         if not res.get("ok"):
             body.pop("parse_mode", None)
             await self.telegram_call(token, "sendMessage", body)

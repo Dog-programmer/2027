@@ -9,9 +9,9 @@ class Default(WorkerEntrypoint):
     VERSION = "2.0 (Yoshik-2025 Core)"
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
     MAX_TOTAL_POSTS = 50
-    BATCH_SIZE = 10
-    BATCH_PAUSE_SECONDS = 5  # ۵ ثانیه مکث کامل بین هر دسته ۱۰ تایی
-    MESSAGE_INTERVAL = 1.05  # ۱.۰۵ ثانیه فاصله استاندارد تا سطل تلگرام روی عدد ۵ قفل نکند
+    BATCH_SIZE = 5           # ارسال دقیقاً ۵ تا ۵ تا طبق درخواست شما
+    BATCH_PAUSE_SECONDS = 4  # مکث بهینه ۴ ثانیه‌ای برای عدم برخورد با محدودیت ۶۰ ثانیه‌ای تلگرام
+    BURST_INTERVAL = 0.15    # ارسال برق‌آسای ۵ پیام اول در زیر ۱ ثانیه
 
     async def fetch(self, request):
         try:
@@ -61,11 +61,11 @@ class Default(WorkerEntrypoint):
 
                     text = (message.get("text") or "").strip()
 
-                    # پیشگیری از باگ تیک سبز
+                    # نادیده گرفتن تیک سبز
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
                         return Response("OK")
 
-                    # منوی اصلی و شروع مجدد (فوری و بدون قطعی)
+                    # منوی اصلی و استارت
                     if text.startswith("/start") or text in ("❤️‍🔥 شروع مجدد", "/restart", "شروع مجدد", "منو"):
                         return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url)
 
@@ -75,7 +75,7 @@ class Default(WorkerEntrypoint):
                     if text in ("/info", "🆔 شناسه‌ها و اطلاعات متصل"):
                         return await self.send_credentials_report(bot_token, channel_id, chat_id, from_id, base_url)
 
-                    # پردازش و ارسال صف
+                    # پردازش صف به صورت ۵ تا ۵ تا
                     return await self.handle_queue_upload(bot_token, channel_id, chat_id, message)
 
                 # ادیت خودکار پست در کانال
@@ -108,7 +108,7 @@ class Default(WorkerEntrypoint):
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    # مبهم‌سازی لینک‌ها بدون پرانتز
+    # مبهم‌ساز لینک بدون پرانتز
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
@@ -133,7 +133,7 @@ class Default(WorkerEntrypoint):
 
         is_video_note = bool(msg.get("video_note"))
 
-        # ویدیو دایره‌ای (بدون متن و بدون واترمارک)
+        # ویدیو دایره‌ای (بدون متن و بدون واتر‌مارک)
         if is_video_note:
             messages.append({
                 "type": "video_note",
@@ -156,6 +156,7 @@ class Default(WorkerEntrypoint):
             if num_match:
                 count = int(num_match.group(1))
 
+                # سقف ۵۰ پست
                 if count > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> سقف مجاز حداکثر ۵۰ پست است!\n\n"
@@ -216,7 +217,7 @@ class Default(WorkerEntrypoint):
         total_posts = len(messages)
         success_count = 0
 
-        # تقسیم به دسته‌های دقیقاً ۱۰ تایی
+        # دسته‌بندی در بسته‌های دقیقاً ۵ تایی
         batches = [messages[i:i + self.BATCH_SIZE] for i in range(0, total_posts, self.BATCH_SIZE)]
 
         for b_index, batch in enumerate(batches):
@@ -225,19 +226,19 @@ class Default(WorkerEntrypoint):
                 if ok:
                     success_count += 1
 
-                # فاصله ۱.۰۵ ثانیه‌ای برای پر ماندن سطل توکن تلگرام (جلوگیری از شکستن دسته به ۵ تا)
-                await asyncio.sleep(self.MESSAGE_INTERVAL)
+                # فاصله کوتاه برای ارسال سریع ۵ پیام اول
+                await asyncio.sleep(self.BURST_INTERVAL)
 
-            # مکث دقیق ۵ ثانیه‌ای بین هر دسته کامل ۱۰ تایی
+            # مکث بین هر بسته ۵ تایی
             if b_index < len(batches) - 1:
                 await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
 
-        # ارسال فقط یک پیام خلاصه در پایان
+        # ارسال یک پیام تایید در پایان
         if total_posts > 1:
             report = (
                 f"✅ <b>عملیات ارسال به کانال به پایان رسید.</b>\n\n"
                 f"📊 <b>تعداد کل:</b> {total_posts} پست\n"
-                f"🚀 <b>ارسال موفق:</b> {success_count} پست در دسته‌های کامل ۱۰ تایی با مکث ۵ ثانیه منتشر گردید."
+                f"🚀 <b>ارسال موفق:</b> {success_count} پست در بسته‌های ۵ تایی با مکث ۴ ثانیه منتشر گردید."
             )
             await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
 
@@ -279,8 +280,8 @@ class Default(WorkerEntrypoint):
             err_desc = res.get("description", "").lower()
             if "retry after" in err_desc:
                 match = re.search(r'retry after (\d+)', err_desc)
-                wait_sec = int(match.group(1)) if match else 5
-                await asyncio.sleep(min(wait_sec, 10))
+                wait_sec = int(match.group(1)) if match else 4
+                await asyncio.sleep(min(wait_sec, 8))
             else:
                 break
 
@@ -311,7 +312,7 @@ class Default(WorkerEntrypoint):
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"🚀 <b>وضعیت ربات:</b> کاملاً پایدار (ضد Flood)\n"
             f"📊 <b>سقف هر راند:</b> تا {self.MAX_TOTAL_POSTS} پست همزمان\n"
-            f"⏱ <b>الگوریتم ارسال:</b> دسته‌های ۱۰ تایی با مکث ۵ ثانیه\n"
+            f"⏱ <b>الگوریتم ارسال:</b> بسته‌های ۵ تایی با مکث ۴ ثانیه\n"
             f"🏷 <b>امضای خودکار:</b> فعال روی تمام پست‌ها\n"
             f"🎥 <b>ویدیو نوت:</b> ارسال خام و بدون متن\n"
             f"🔗 <b>مبهم‌ساز لینک:</b> فعال (متن کلیک‌خور بدون پرانتز)\n"
@@ -442,7 +443,7 @@ class Default(WorkerEntrypoint):
             </div>
             <div class="card">
                 <div class="label">⚡️ ساختار صف ارسال</div>
-                <div class="value">بسته‌های ۱۰ تایی (مکث ۵ ثانیه)</div>
+                <div class="value">بسته‌های ۵ تایی (مکث ۴ ثانیه)</div>
             </div>
         </div>
 

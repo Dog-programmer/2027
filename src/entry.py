@@ -1,6 +1,7 @@
 import json
 import re
 import asyncio
+from urllib.parse import urlparse
 from workers import WorkerEntrypoint, Response, fetch
 
 class Default(WorkerEntrypoint):
@@ -15,23 +16,65 @@ class Default(WorkerEntrypoint):
     MAX_BATCH_SIZE = 20
 
     async def fetch(self, request):
-        # دریافت متغیرهای محیطی از تنظیمات کلودفلر
         bot_token = getattr(self.env, "BOT_TOKEN", None)
         channel_id = str(getattr(self.env, "CHANNEL_ID", ""))
         my_chat_id = str(getattr(self.env, "MY_CHAT_ID", "")) if getattr(self.env, "MY_CHAT_ID", None) else None
 
+        # بررسی تنظیم بودن متغیرها
+        if not bot_token:
+            return Response("❌ متغیر BOT_TOKEN در تنظیمات ورکر یافت نشد!", status=500)
+
+        # -------------------------------------------------------------
+        # حالت GET: تشخیص خودکار آدرس ورکر، ست کردن وب‌هوک و ارسال پیام فعال‌سازی
+        # -------------------------------------------------------------
+        if request.method == "GET":
+            parsed_url = urlparse(request.url)
+            base_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
+
+            try:
+                # ۱. ست کردن خودکار وب‌هوک در تلگرام
+                set_hook_url = f"https://api.telegram.org/bot{bot_token}/setWebhook?url={base_url}"
+                res = await fetch(set_hook_url)
+                res_data = await res.json()
+
+                if res_data.get("ok"):
+                    # ۲. ارسال پیام فعال شدن به اکانت تلگرام شما
+                    if my_chat_id:
+                        activation_msg = (
+                            "🚀 <b>سرویس ربات Yoshik با موفقیت فعال شد!</b>\n\n"
+                            f"🌐 <b>آدرس ورکر:</b>\n<code>{base_url}</code>\n\n"
+                            "✅ وب‌هوک با موفقیت بر روی تلگرام ثبت گردید.\n"
+                            "⚡️ تمام قابلیت‌های صف‌بندی و انتشار آماده به کار هستند."
+                        )
+                        await self.send_raw_message(bot_token, my_chat_id, activation_msg)
+
+                    return Response(
+                        f"✅ سرویس با موفقیت فعال شد!\n\n"
+                        f"• وب‌هوک روی: {base_url} ست شد.\n"
+                        f"• پیام تاییدیه به چت ادمین ({my_chat_id}) ارسال گردید.",
+                        headers={"Content-Type": "text/plain; charset=utf-8"}
+                    )
+                else:
+                    error_desc = res_data.get("description", "خطای نامشخص تلگرام")
+                    return Response(f"❌ خطا در فعال‌سازی وب‌هوک: {error_desc}", status=400)
+            except Exception as e:
+                return Response(f"❌ خطای سیستم: {str(e)}", status=500)
+
+        # -------------------------------------------------------------
+        # حالت POST: دریافت و پردازش پیام‌های ارسالی تلگرام
+        # -------------------------------------------------------------
         if request.method == "POST":
             try:
                 update = await request.json()
 
-                # ۱. مدیریت چت خصوصی و دستورات
+                # ۱. مدیریت پیام‌های چت خصوصی
                 message = update.get("message")
                 if message and message.get("chat", {}).get("type") == "private":
                     chat_id = str(message.get("chat", {}).get("id"))
                     from_user = message.get("from", {})
                     from_id = str(from_user.get("id"))
 
-                    # بررسی ادمین (در صورت تنظیم MY_CHAT_ID)
+                    # احراز هویت ادمین
                     if my_chat_id and from_id != my_chat_id:
                         return Response("OK")
 
@@ -39,12 +82,11 @@ class Default(WorkerEntrypoint):
                     if text in ("/start", "❤️‍🔥 شروع مجدد"):
                         return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, self.MAX_TOTAL_POSTS)
 
-                    # پردازش آپلود و صف
                     return await self.handle_queue_upload(
                         bot_token, channel_id, message, self.SIGNATURE, self.PROMO, self.MAX_TOTAL_POSTS
                     )
 
-                # ۲. مدیریت پست‌های کانال (ادیت خودکار)
+                # ۲. ادیت خودکار پست‌های ارسال‌شده در کانال
                 post = update.get("channel_post")
                 if post and str(post.get("chat", {}).get("id")) == channel_id and not update.get("edited_channel_post"):
                     await self.process_channel_post(bot_token, channel_id, post, self.SIGNATURE, self.PROMO)
@@ -52,24 +94,21 @@ class Default(WorkerEntrypoint):
             except Exception:
                 return Response("OK")
 
-        return Response("Yoshik Queue Bot 🚀 (Python)")
+        return Response("OK")
 
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
-        # جایگزینی لینک‌های داخل پرانتز یا آکاردئون با اسپویلر لینک
         text = re.sub(
             r'[\{\(](https?://\S+)[\}\)]',
             r'<tg-spoiler><a href="\1">این یک لینک است</a></tg-spoiler>',
             text
         )
-        # جایگزینی لینک‌های خام
         text = re.sub(
             r'(?<!">)(https?://\S+)',
             r'<a href="\1">این یک لینک است</a>',
             text
         )
-        # اعمال اسپویلر به متون داخل {} یا ()
         text = re.sub(
             r'[\{\(](?!<a href)([\s\S]+?)[\}\)]',
             r'<tg-spoiler>\1</tg-spoiler>',
@@ -82,7 +121,7 @@ class Default(WorkerEntrypoint):
         is_forwarded = bool(msg.get("forward_from") or msg.get("forward_from_chat"))
         messages = []
 
-        # حالت ۱: ارسال بر اساس عدد تکرار (مثلا 5)
+        # بررسی تکرار عددی
         num_match = re.match(r"^(\d+)$", input_text.strip())
         if num_match:
             count = min(int(num_match.group(1)), max_total)
@@ -104,7 +143,7 @@ class Default(WorkerEntrypoint):
                     "text": None if media_id else promo
                 })
 
-        # حالت ۲: لیست چند خطی (فقط متن)
+        # متن چند خطی
         elif "\n" in input_text and not (msg.get("photo") or msg.get("video") or msg.get("document")):
             lines = [l for l in input_text.split("\n") if l.strip()]
             for line in lines[:max_total]:
@@ -115,7 +154,7 @@ class Default(WorkerEntrypoint):
                     "text": signature if is_forwarded else f"{self.apply_tools(line)}\n\n{signature}"
                 })
 
-        # حالت ۳: مدیا به همراه کپشن
+        # ارسال عکس، ویدیو یا داکیومنت همراه متن
         elif msg.get("photo") or msg.get("video") or msg.get("document"):
             if msg.get("photo"):
                 media_type = 'photo'
@@ -134,7 +173,7 @@ class Default(WorkerEntrypoint):
                 "text": None
             })
 
-        # حالت ۴: متن تک خطی
+        # متن تک خطی معمولی
         else:
             messages.append({
                 "type": "text",
@@ -148,10 +187,9 @@ class Default(WorkerEntrypoint):
         if not messages:
             return Response("OK")
 
-        # ارسال همزمان همه پیام‌ها با استفاده از asyncio
+        # ارسال موازی به کانال
         tasks = [self.send_single_message(token, channel_id, m) for m in messages]
         await asyncio.gather(*tasks, return_exceptions=True)
-
         return Response("OK")
 
     async def send_single_message(self, token, channel_id, message):
@@ -183,8 +221,6 @@ class Default(WorkerEntrypoint):
                 body["text"] = message.get("text") or message.get("caption") or "پیام بدون محتوا"
 
             url = f"https://api.telegram.org/bot{token}/{method}"
-            
-            # ارسال با مهلت زمانی ۵ ثانیه (Timeout)
             response = await asyncio.wait_for(
                 fetch(
                     url,
@@ -220,6 +256,23 @@ class Default(WorkerEntrypoint):
                 method="POST",
                 headers={"Content-Type": "application/json"},
                 body=json.dumps(body)
+            )
+        except Exception:
+            pass
+
+    async def send_raw_message(self, token, chat_id, text):
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        try:
+            await fetch(
+                url,
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({
+                    "chat_id": chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True
+                })
             )
         except Exception:
             pass

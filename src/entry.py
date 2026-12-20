@@ -3,7 +3,22 @@ import re
 import asyncio
 import traceback
 from urllib.parse import urlparse
-from workers import WorkerEntrypoint, Response, fetch
+
+# ایمپورت امن برای جلوگیری کامل از Error 1101
+try:
+    from workers import WorkerEntrypoint, Response
+except Exception:
+    from js import Response
+    class WorkerEntrypoint:
+        def __init__(self, ctx=None, env=None):
+            self.ctx = ctx
+            self.env = env
+
+try:
+    from workers import fetch
+except Exception:
+    from js import fetch
+
 
 class Default(WorkerEntrypoint):
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
@@ -22,36 +37,37 @@ class Default(WorkerEntrypoint):
             my_chat_id = str(getattr(self.env, "MY_CHAT_ID", "")).strip() if getattr(self.env, "MY_CHAT_ID", None) else None
 
             if not bot_token:
-                return Response("❌ متغیر BOT_TOKEN در فایل wrangler.toml تنظیم نشده است!")
+                return Response("❌ متغیر BOT_TOKEN یافت نشد! لطفا فایل wrangler.toml را بررسی کنید.")
 
-            # ۱. ست کردن خودکار وب‌هوک به محض باز کردن آدرس در مرورگر (GET)
+            # ۱. درخواست GET مرورگر: فعال‌سازی و ست کردن خودکار وب‌هوک
             if request.method == "GET":
                 parsed_url = urlparse(request.url)
                 base_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
 
-                set_hook_url = f"https://api.telegram.org/bot{bot_token}/setWebhook?url={base_url}"
-                res = await fetch(set_hook_url)
-                res_text = await res.text()
-                res_data = json.loads(res_text)
+                # ست کردن وب‌هوک در تلگرام
+                res_data = await self.telegram_call(bot_token, f"setWebhook?url={base_url}")
 
                 if res_data.get("ok"):
                     if my_chat_id:
                         msg = (
                             "🚀 <b>سرویس ربات Yoshik با موفقیت فعال شد!</b>\n\n"
-                            f"🌐 <b>آدرس ورکر:</b>\n<code>{base_url}</code>\n\n"
-                            "✅ وب‌هوک به صورت خودکار بر روی تلگرام ثبت گردید.\n"
-                            "⚡️ ربات اکنون آماده دریافت و انتشار پست‌ها می‌باشد."
+                            f"🌐 <b>آدرس وب‌هوک:</b>\n<code>{base_url}</code>\n\n"
+                            "✅ ارتباط تلگرام با ورکر به صورت خودکار برقرار گردید."
                         )
-                        await self.send_raw_message(bot_token, my_chat_id, msg)
+                        await self.telegram_call(bot_token, "sendMessage", {
+                            "chat_id": my_chat_id,
+                            "text": msg,
+                            "parse_mode": "HTML"
+                        })
 
                     return Response(
                         f"✅ عالی! وب‌هوک با موفقیت روی {base_url} ست شد.\n"
-                        f"پیام فعال‌سازی برای اکانت تلگرام شما ارسال گردید."
+                        f"پیام فعال‌سازی به تلگرام شما ارسال گردید."
                     )
                 else:
                     return Response(f"❌ خطای تلگرام: {res_data.get('description')}")
 
-            # ۲. دریافت و پردازش پیام‌های تلگرام (POST)
+            # ۲. دریافت پیام‌های تلگرام (POST)
             if request.method == "POST":
                 req_text = await request.text()
                 if not req_text:
@@ -64,7 +80,7 @@ class Default(WorkerEntrypoint):
                     chat_id = str(message.get("chat", {}).get("id"))
                     from_id = str(message.get("from", {}).get("id"))
 
-                    # فقط خودتان دسترسی دارید
+                    # احراز هویت ادمین
                     if my_chat_id and from_id != my_chat_id:
                         return Response("OK")
 
@@ -74,7 +90,7 @@ class Default(WorkerEntrypoint):
 
                     return await self.handle_queue_upload(bot_token, channel_id, message, self.SIGNATURE, self.PROMO, self.MAX_TOTAL_POSTS)
 
-                # ادیت خودکار پست‌های ارسال شده در کانال
+                # ادیت خودکار پست در کانال
                 post = update.get("channel_post")
                 if post and str(post.get("chat", {}).get("id")) == channel_id and not update.get("edited_channel_post"):
                     await self.process_channel_post(bot_token, channel_id, post, self.SIGNATURE, self.PROMO)
@@ -84,8 +100,28 @@ class Default(WorkerEntrypoint):
             return Response("Yoshik Bot Running 🚀")
 
         except Exception as e:
-            err_details = traceback.format_exc()
-            return Response(f"Internal Worker Error:\n{err_details}")
+            return Response(f"Worker Error:\n{traceback.format_exc()}")
+
+    # تابع استاندارد ارسال درخواست به تلگرام بدون ارور FFI
+    async def telegram_call(self, token, method_or_query, payload=None):
+        url = f"https://api.telegram.org/bot{token}/{method_or_query}"
+        try:
+            if payload is not None:
+                try:
+                    res = await fetch(url, method="POST", headers={"Content-Type": "application/json"}, body=json.dumps(payload))
+                except TypeError:
+                    from js import Request, Headers
+                    h = Headers.new()
+                    h.set("Content-Type", "application/json")
+                    req = Request.new(url, {"method": "POST", "headers": h, "body": json.dumps(payload)})
+                    res = await fetch(req)
+            else:
+                res = await fetch(url)
+
+            text = await res.text()
+            return json.loads(text)
+        except Exception as e:
+            return {"ok": False, "description": str(e)}
 
     def apply_tools(self, text: str) -> str:
         if not text:
@@ -153,62 +189,41 @@ class Default(WorkerEntrypoint):
         return Response("OK")
 
     async def send_single_message(self, token, channel_id, message):
-        try:
-            method = "sendMessage"
-            body = {"chat_id": channel_id, "parse_mode": "HTML", "disable_web_page_preview": True}
+        body = {"chat_id": channel_id, "parse_mode": "HTML", "disable_web_page_preview": True}
+        method = "sendMessage"
 
-            if message["type"] == 'photo' and message.get("mediaId"):
-                method = "sendPhoto"
-                body["photo"] = message["mediaId"]
-                if message.get("caption"): body["caption"] = message["caption"]
-            elif message["type"] == 'video' and message.get("mediaId"):
-                method = "sendVideo"
-                body["video"] = message["mediaId"]
-                if message.get("caption"): body["caption"] = message["caption"]
-            elif message["type"] == 'document' and message.get("mediaId"):
-                method = "sendDocument"
-                body["document"] = message["mediaId"]
-                if message.get("caption"): body["caption"] = message["caption"]
-            else:
-                method = "sendMessage"
-                body["text"] = message.get("text") or message.get("caption") or "پیام بدون محتوا"
+        if message["type"] == 'photo' and message.get("mediaId"):
+            method = "sendPhoto"
+            body["photo"] = message["mediaId"]
+            if message.get("caption"): body["caption"] = message["caption"]
+        elif message["type"] == 'video' and message.get("mediaId"):
+            method = "sendVideo"
+            body["video"] = message["mediaId"]
+            if message.get("caption"): body["caption"] = message["caption"]
+        elif message["type"] == 'document' and message.get("mediaId"):
+            method = "sendDocument"
+            body["document"] = message["mediaId"]
+            if message.get("caption"): body["caption"] = message["caption"]
+        else:
+            body["text"] = message.get("text") or message.get("caption") or "پیام بدون محتوا"
 
-            url = f"https://api.telegram.org/bot{token}/{method}"
-            await fetch(url, method="POST", headers={"Content-Type": "application/json"}, body=json.dumps(body))
-            return True
-        except Exception:
-            return False
+        res = await self.telegram_call(token, method, body)
+        return res.get("ok", False)
 
     async def process_channel_post(self, token, channel_id, post, signature, promo):
-        try:
-            text = post.get("text") or post.get("caption") or ""
-            final_content = promo if text.strip() == "1" else f"{self.apply_tools(text)}\n\n{signature}"
-            is_text = "text" in post and post["text"] is not None
-            method = "editMessageText" if is_text else "editMessageCaption"
+        text = post.get("text") or post.get("caption") or ""
+        final_content = promo if text.strip() == "1" else f"{self.apply_tools(text)}\n\n{signature}"
+        is_text = "text" in post and post["text"] is not None
+        method = "editMessageText" if is_text else "editMessageCaption"
 
-            body = {
-                "chat_id": channel_id,
-                "message_id": post.get("message_id"),
-                ("text" if is_text else "caption"): final_content,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True
-            }
-            url = f"https://api.telegram.org/bot{token}/{method}"
-            await fetch(url, method="POST", headers={"Content-Type": "application/json"}, body=json.dumps(body))
-        except Exception:
-            pass
-
-    async def send_raw_message(self, token, chat_id, text):
-        try:
-            url = f"https://api.telegram.org/bot{token}/sendMessage"
-            await fetch(url, method="POST", headers={"Content-Type": "application/json"}, body=json.dumps({
-                "chat_id": chat_id,
-                "text": text,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True
-            }))
-        except Exception:
-            pass
+        body = {
+            "chat_id": channel_id,
+            "message_id": post.get("message_id"),
+            ("text" if is_text else "caption"): final_content,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True
+        }
+        await self.telegram_call(token, method, body)
 
     async def send_admin_panel(self, token, channel_id, chat_id, admin_id, max_total):
         admin_msg = (
@@ -221,6 +236,5 @@ class Default(WorkerEntrypoint):
         )
         keyboard = {"keyboard": [[{"text": "❤️‍🔥 شروع مجدد"}]], "resize_keyboard": True}
         body = {"chat_id": chat_id, "text": admin_msg, "parse_mode": "HTML", "reply_markup": keyboard}
-        url = f"https://api.telegram.org/bot{token}/sendMessage"
-        await fetch(url, method="POST", headers={"Content-Type": "application/json"}, body=json.dumps(body))
+        await self.telegram_call(token, "sendMessage", body)
         return Response("OK")

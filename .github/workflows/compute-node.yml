@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن
+    name: 🛡️ مدیریت منابع پردازشی و تونل امن
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - آزادسازی امن دیسک، سواپ ۱۶ گیگ، هارد ۵۰ گیگ
+      - name: 📦 مرحله ۱ از ۲ - اسکن منابع بومی، بهینه‌سازی فضا و هارد ۵۰ گیگابایت
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -40,7 +40,6 @@ jobs:
           import sys
           import json
           import time
-          import glob
           import base64
           import shutil
           import subprocess
@@ -75,58 +74,41 @@ jobs:
               used_gb = round(used / (1024**3), 2)
               free_gb = round(free / (1024**3), 2)
 
-              log("📊", f"منابع ({phase_name})", 
-                  f"پردازنده: {cpu_cnt} هسته | رم فیزیکی: {mem_gb} GiB | کل دیسک: {total_gb} GiB | فضای آزاد: {free_gb} GiB")
+              log("📊", f"منابع بومی ({phase_name})", 
+                  f"سی‌پی‌یو: {cpu_cnt} هسته | رم فیزیکی: {mem_gb} GiB | کل دیسک: {total_gb} GiB | دیسک آزاد: {free_gb} GiB")
               return {"cpu": cpu_cnt, "mem_gb": mem_gb, "free_gb": free_gb, "total_gb": total_gb}
 
           def free_runner_disk_space() -> None:
-              log("🧹", "بهینه‌سازی فضا", "آزادسازی هوشمند دیسک (بدون دستکاری مفسر فعال پایتون)...")
-              
-              # حذف ایمن بسته‌های غول‌پیکر غیرضروری
+              log("🧹", "بهینه‌سازی فضا", "آزادسازی هوشمند دیسک (بدون دستکاری مفسر پایتون)...")
               heavy_paths = [
-                  "/usr/local/lib/android",          # اندروید SDK (~10GB)
-                  "/usr/share/dotnet",               # دات‌نت SDK (~25GB)
-                  "/opt/ghc",                        # هسکل (~5GB)
-                  "/usr/share/swift",                # سویفت (~3GB)
-                  "/usr/lib/jvm",                    # جاوا (~5GB)
-                  "/usr/local/share/boost",          # بوست C++ (~2GB)
+                  "/usr/local/lib/android",
+                  "/usr/share/dotnet",
+                  "/opt/ghc",
+                  "/usr/share/swift",
+                  "/usr/lib/jvm",
+                  "/usr/local/share/boost",
                   "/usr/local/share/powershell",
                   "/usr/local/share/chromium",
                   "/var/lib/snapd"
               ]
-              
               for p in heavy_paths:
                   run_cmd(["rm", "-rf", p], use_sudo=True, check=False, capture_output=True)
 
-              # پاک‌سازی هوشمند HostedToolCache به جز خود پایتون فعال!
               toolcache = Path("/opt/hostedtoolcache")
               if toolcache.exists():
                   for item in toolcache.iterdir():
-                      if item.name.lower() != "python":  # دست نزدن به پایتون فعال!
+                      if item.name.lower() != "python":
                           run_cmd(["rm", "-rf", str(item)], use_sudo=True, check=False, capture_output=True)
               
-              # تخلیه کش‌های سیستم
               run_cmd(["docker", "system", "prune", "-a", "-f", "--volumes"], use_sudo=True, check=False, capture_output=True)
               run_cmd(["apt-get", "clean"], use_sudo=True, check=False, capture_output=True)
-              log("✅", "بهینه‌سازی فضا", "بیش از ۵۰ گیگابایت فضای خالی با موفقیت آزاد گردید.")
+              log("✅", "بهینه‌سازی فضا", "فضای دیسک با موفقیت آزاد شد.")
 
-          def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "غیرفعال‌سازی Swap پیش‌فرض و ایجاد ۱۶ گیگابایت Swap پایدار...")
-              swap_path = Path("/swapfile")
-              run_cmd(["swapoff", "-a"], use_sudo=True, check=False, capture_output=True)
-              swap_path.unlink(missing_ok=True)
-              
-              # استفاده از fallocate با فال‌بک dd در صورت نیاز
-              res = run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=False, capture_output=True)
-              if res.returncode != 0:
-                  run_cmd(["dd", "if=/dev/zero", f"of={swap_path}", "bs=1G", "count=16", "status=none"], use_sudo=True, check=True)
-
-              run_cmd(["chmod", "600", str(swap_path)], use_sudo=True, check=True)
-              run_cmd(["mkswap", str(swap_path)], use_sudo=True, check=True)
-              run_cmd(["swapon", str(swap_path)], use_sudo=True, check=True)
-              
-              free_res = run_cmd(["free", "-h"], check=False, capture_output=True).stdout.strip()
-              log("✅", "حافظه مجازی", f"Swap با موفقیت فعال شد:\n{free_res}")
+          def verify_native_memory() -> None:
+              log("💾", "حافظه بومی", "بررسی و تثبیت منابع بومی خودِ هاست (رم ۸ گیگابایت + Swap استاندارد سیستم)...")
+              run_cmd(["swapon", "-a"], use_sudo=True, check=False, capture_output=True)
+              res = run_cmd(["free", "-h"], check=False, capture_output=True).stdout.strip()
+              log("✅", "حافظه بومی", f"وضعیت حافظه رانر:\n{res}")
 
           def purge_previous_workflow_runs() -> None:
               token = os.environ.get("GH_TOKEN", "")
@@ -135,7 +117,7 @@ jobs:
               if not token or not repo:
                   return
 
-              log("🗑️", "پاک‌سازی تاریخچه", "در حال پاک‌سازی ران‌های قبلی از لیست اکشنز...")
+              log("🗑️", "پاک‌سازی تاریخچه", "در حال پاک‌سازی لاگ‌های قبلی...")
               url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=100"
               headers = {
                   "Authorization": f"Bearer {token}",
@@ -156,12 +138,12 @@ jobs:
                                   urllib.request.urlopen(del_req, timeout=5)
                               except Exception:
                                   pass
-                  log("✅", "پاک‌سازی تاریخچه", "تاریخچه‌های قدیمی اکشنز پاک شدند.")
+                  log("✅", "پاک‌سازی تاریخچه", "تاریخچه‌های قبلی پاک شدند.")
               except Exception as e:
                   log("⚠️", "پاک‌سازی تاریخچه", f"خطا در پاک‌سازی تاریخچه: {e}")
 
           def perform_deep_cleanup() -> None:
-              log("🧹", "پاک‌سازی کامل", "در حال حذف کانتینرها، دیسک‌های مجازی و تاریخچه...")
+              log("🧹", "پاک‌سازی کامل", "در حال حذف کانتینرها، دیسک‌های مجازی و آثار نشست...")
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
               if DISK_MOUNT_DIR.exists():
                   run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
@@ -173,16 +155,16 @@ jobs:
                       dev = line.split(":", 1)[0].strip()
                       if dev:
                           run_cmd(["losetup", "-d", dev], use_sudo=True, check=False, capture_output=True)
-                  img_file.unlink(missing_ok=True)
+                  run_cmd(["rm", "-f", str(img_file)], use_sudo=True, check=False)
 
               run_cmd(["docker", "system", "prune", "-a", "-f", "--volumes"], use_sudo=True, check=False, capture_output=True)
               STATE_FILE.unlink(missing_ok=True)
               purge_previous_workflow_runs()
-              log("✨", "پاک‌سازی اضطراری", "پاک‌سازی با موفقیت انجام شد.")
+              log("✨", "پاک‌سازی", "سیستم پاک‌سازی شد.")
 
           def main() -> int:
               mode = os.environ.get("OPERATION_MODE", "🚀 اجرا و راه‌اندازی نشست")
-              log("📌", "دستور دریافتی", f"حالت عملیات: {mode}")
+              log("📌", "وضعیت عملیات", f"دستور دریافتی: {mode}")
 
               if "پاک‌سازی" in mode:
                   perform_deep_cleanup()
@@ -190,12 +172,12 @@ jobs:
                       f.write("cleanup_mode=true\n")
                   return 0
 
-              scan_host_resources("وضعیت اولیه هاست")
+              scan_host_resources("وضعیت اولیه")
               free_runner_disk_space()
-              scan_host_resources("پس از آزادسازی دیسک")
+              scan_host_resources("پس از آزادسازی فضا")
 
-              setup_swap_space()
-              scan_host_resources("پس از ایجاد Swap ۱۶ گیگابایتی")
+              # استفاده و تایید حافظه و سواپ استاندارد خود سیستم
+              verify_native_memory()
 
               ws = Path(os.environ.get("WORKSPACE_DIR", "/tmp/project_repo"))
               ws.mkdir(parents=True, exist_ok=True)
@@ -215,7 +197,7 @@ jobs:
 
               run_cmd(["chown", "-R", "1000:1000", str(ws)], use_sudo=True, check=False, capture_output=True)
 
-              log("⚡", "شبکه", "فعال‌سازی BBR و تنظیم بافرهای شبکه...")
+              log("⚡", "شبکه", "بهینه‌سازی پارامترهای TCP و بافرها...")
               for param in ("net.core.rmem_max=16777216", "net.core.wmem_max=16777216", "net.ipv4.tcp_congestion_control=bbr"):
                   run_cmd(["sysctl", "-w", param], use_sudo=True, check=False, capture_output=True)
 
@@ -227,15 +209,15 @@ jobs:
                   run_cmd(["systemctl", "enable", "--now", "docker"], use_sudo=True, check=False)
                   time.sleep(3)
 
-              log("☁️", "کلودفلر", "دریافت آخرین نسخه ابزار Cloudflared...")
+              log("☁️", "کلودفلر", "آماده‌سازی باینری Cloudflared...")
               arch = run_cmd(["dpkg", "--print-architecture"], capture_output=True).stdout.strip() or "amd64"
               deb_url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-{arch}.deb"
               if shutil.which("cloudflared") is None:
                   urllib.request.urlretrieve(deb_url, TEMP_DEB_PATH)
                   run_cmd(["dpkg", "-i", str(TEMP_DEB_PATH)], use_sudo=True, check=False)
-                  TEMP_DEB_PATH.unlink(missing_ok=True)
+                  run_cmd(["rm", "-f", str(TEMP_DEB_PATH)], use_sudo=True, check=False)
 
-              log("⬇️", "بارگیری ایمیج", "در حال دریافت ایمیج اصلی دسکتاپ Webtop...")
+              log("⬇️", "بارگیری ایمیج", "دریافت ایمیج Webtop...")
               chosen_image = FALLBACK_RUNTIME_IMAGE
               try:
                   req = urllib.request.Request(RUNTIME_REPO_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "worker"})
@@ -252,7 +234,7 @@ jobs:
 
               run_cmd(["docker", "pull", chosen_image], use_sudo=True)
 
-              log("💾", "دیسک ۵۰ گیگابایت", "ایجاد فایل لوپ ۵۰ گیگابایتی برای دانلودها (/config)...")
+              log("💾", "تخصیص دیسک ۵۰ گیگابایت", "اسکن و ایجاد درایو مجازی ۵۰ گیگابایتی برای مسیر /config...")
               img_path = Path("/var/tmp/runtime_allocated_disk.img")
               run_cmd(["umount", "-lf", str(DISK_MOUNT_DIR)], use_sudo=True, check=False, capture_output=True)
               run_cmd(["rm", "-f", str(img_path)], use_sudo=True, check=False)
@@ -276,14 +258,13 @@ jobs:
               STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
               
               scan_host_resources("پایان مرحله اول")
-              log("✅", "مرحله ۱ کامل شد", "سواپ ۱۶ گیگابایت، دیسک ۵۰ گیگابایت و مخزن آماده شدند.")
+              log("✅", "مرحله ۱ کامل شد", "سخت‌افزار بومی تایید و دیسک ۵۰ گیگابایتی پروژه آماده شد.")
               return 0
 
           if __name__ == "__main__":
               sys.exit(main())
           EOF
           export PYTHONIOENCODING=utf-8
-          # اجرای زنده پایتون (بدون مسدودسازی لاگ‌ها)
           python3 -u /tmp/step1_prepare.py
           
           if [ -f "/tmp/cleanup_marker.txt" ]; then
@@ -296,7 +277,7 @@ jobs:
         shell: bash
         run: |
           if [ "${{ env.cleanup_mode }}" == "true" ]; then
-              echo "🧹 عملیات پاک‌سازی کامل با موفقیت انجام شد."
+              echo "🧹 عملیات پاک‌سازی انجام شد."
               exit 0
           fi
 
@@ -346,7 +327,7 @@ jobs:
               return subprocess.run(full_cmd, check=check, text=True, capture_output=capture_output, timeout=timeout)
 
           def handle_signal(signum, _frame) -> None:
-              log("🛑", "سیگنال", "درخواست خروج صادر شد؛ شروع پاک‌سازی...")
+              log("🛑", "سیستم", "دریافت سیگنال توقف؛ آغاز پاک‌سازی...")
               stop_event.set()
 
           def generate_password(length: int = 20) -> str:
@@ -357,14 +338,14 @@ jobs:
               return res.returncode == 0 and res.stdout.strip().lower() == "true"
 
           def wait_for_port(port: int, timeout: int = 60) -> bool:
-              log("⏳", "پایش پورت", f"انتظار برای فعال شدن وب‌سرور روی پورت {port}...")
+              log("⏳", "سلامت پورت", f"بررسی و انتظار برای پاسخ‌دهی پورت {port}...")
               start_time = time.time()
               while time.time() - start_time < timeout:
                   if stop_event.is_set():
                       return False
                   try:
                       with socket.create_connection(("127.0.0.1", port), timeout=2):
-                          log("✅", "پایش پورت", f"پورت {port} با موفقیت پاسخگو شد.")
+                          log("✅", "سلامت پورت", f"پورت {port} آنلاین و پاسخگو است.")
                           return True
                   except (socket.timeout, ConnectionRefusedError, OSError):
                       time.sleep(2.0)
@@ -417,7 +398,7 @@ jobs:
                       for raw in docker_logs_proc.stdout:
                           line = raw.rstrip("\r\n")
                           if line:
-                              log("🐳", "گزارش-کانتینر", line)
+                              log("🐳", "گزارش-داکر", line)
                   except Exception:
                       pass
               threading.Thread(target=_stream, daemon=True).start()
@@ -428,7 +409,7 @@ jobs:
               workspace_dir = state_data["workspace_dir"]
 
               run_cmd(["docker", "rm", "-f", "-v", CONTAINER_NAME], use_sudo=True, check=False, capture_output=True)
-              log("🚀", "نگهبان هسته‌ای", "استقرار کانتینر دسکتاپ با امنیت و منابع اختصاصی...")
+              log("🚀", "نگهبان هسته‌ای", "راه‌اندازی کانتینر ایزوله بر روی منابع بومی...")
 
               host_home_target = "/home/runner"
               if not Path(host_home_target).exists():
@@ -467,7 +448,7 @@ jobs:
               except Exception:
                   pass
 
-              log("🌐", "تونل امن", f"برقراری اتصال امن با سرورهای کلودفلر...")
+              log("🌐", "تونل امن", f"برقراری ارتباط به پورت {SERVICE_PORT} HTTPS...")
               cloudflared_proc = subprocess.Popen(
                   ["cloudflared", "tunnel", "--no-autoupdate", "--no-tls-verify", "--url", f"https://127.0.0.1:{SERVICE_PORT}"],
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
@@ -487,15 +468,15 @@ jobs:
                               url_found.set()
                           if line.strip():
                               if not reveal_tunnel_url_event.is_set():
-                                  log("☁️", "تونل-کلودفلر", pattern.sub("https://[تایید-شد]", line))
+                                  log("☁️", "ارتباط-امن", pattern.sub("https://[تایید-شد]", line))
                               else:
-                                  log("☁️", "تونل-کلودفلر", line)
+                                  log("☁️", "ارتباط-امن", line)
                   except Exception:
                       pass
 
               threading.Thread(target=_reader, daemon=True).start()
               if not url_found.wait(timeout=60):
-                  raise RuntimeError("لینک ارتباطی کلودفلر دریافت نشد.")
+                  raise RuntimeError("لینک ارتباطی کلودفلر در زمان مقرر دریافت نشد.")
               return url_holder[0]
 
           def cleanup() -> None:
@@ -505,7 +486,7 @@ jobs:
                       return
                   cleaned_up = True
 
-              log("🧹", "پاک‌سازی نهایی", "تخلیه کامل حافظه و متوقف کردن کانتینرها...")
+              log("🧹", "پاک‌سازی نهایی", "توقف پردازش‌ها و آزادسازی کامل حافظه...")
               if cloudflared_proc is not None and cloudflared_proc.poll() is None:
                   try:
                       cloudflared_proc.terminate()
@@ -534,7 +515,7 @@ jobs:
                           dev = line.split(":", 1)[0].strip()
                           if dev:
                               run_cmd(["losetup", "-d", dev], use_sudo=True, check=False, capture_output=True)
-                      Path(disk_img).unlink(missing_ok=True)
+                      run_cmd(["rm", "-f", disk_img], use_sudo=True, check=False)
                   except Exception:
                       pass
 
@@ -564,7 +545,7 @@ jobs:
                       return 0
 
                   if not wait_for_port(SERVICE_PORT, timeout=60):
-                      raise RuntimeError(f"پورت {SERVICE_PORT} آماده نشد.")
+                      raise RuntimeError(f"پورت {SERVICE_PORT} پاسخ نداد.")
 
                   tunnel_url = start_cloudflared()
                   if stop_event.is_set():
@@ -573,13 +554,13 @@ jobs:
                   reveal_tunnel_url_event.set()
 
                   print("\n" + "═" * 74, flush=True)
-                  print("  🎉 محیط پردازشی ابری با موفقیت آماده شد!", flush=True)
+                  print("  🎉 محیط پردازشی ابری با موفقیت آماده و پایدار شد!", flush=True)
                   print("═" * 74, flush=True)
-                  print(f"  🌐 آدرس دسترسی           : {tunnel_url}", flush=True)
+                  print(f"  🌐 آدرس دسترسی امن         : {tunnel_url}", flush=True)
                   print("  👤 نام کاربری             : root", flush=True)
                   print(f"  🔐 رمز عبور               : {password}", flush=True)
                   print("  📂 پوشه مخزن پروژه        : /workspace", flush=True)
-                  print(f"  📁 هارد دانلودها (/config) : ۵۰ گیگابایت فضای اختصاصی", flush=True)
+                  print(f"  📁 پوشه دانلودها (/config) : دارای ۵۰ گیگابایت فضای اختصاصی", flush=True)
                   print(f"  📁 کل هارد میزبان          : {HOST_MOUNT_PATH}", flush=True)
                   print(f"  ⏳ مدت زمان نشست           : ۳ ساعت کامل", flush=True)
                   print("═" * 74 + "\n", flush=True)
@@ -595,15 +576,15 @@ jobs:
                           remaining = SESSION_DURATION - elapsed
 
                           if remaining <= 1 or elapsed >= (SESSION_DURATION - 2):
-                              log("⏰", "پایان زمان", "زمان ۳ ساعت پایان یافت.")
+                              log("⏰", "پایان زمان", "زمان مقرر ۳ ساعت تکمیل شد.")
                               break
 
                           if (now - last_report) >= 900:
-                              log("⏳", "نشست فعال", f"زمان باقی‌مانده: {int(remaining // 60)} دقیقه")
+                              log("⏳", "نشست فعال", f"زمان باقی‌مانده: حدود {int(remaining // 60)} دقیقه")
                               last_report = now
 
                           if not is_container_running():
-                              log("⚠️", "کانتینر", "توقف غیرمنتظره؛ احیای فوری کانتینر...")
+                              log("⚠️", "نگهبان هسته‌ای", "احیای خودکار کانتینر...")
                               deploy_container(password)
                               wait_for_port(SERVICE_PORT, timeout=45)
 
@@ -612,16 +593,16 @@ jobs:
                               if is_container_running():
                                   procs = get_live_service_procs()
                                   if not is_service_healthy(procs):
-                                      log("🖥️", "دسکتاپ", "بازسازی خودکار پنل دسکتاپ...")
+                                      log("🖥️", "نگهبان دسکتاپ", "بازسازی پنل دسکتاپ...")
                                       diagnose_and_recover_service()
 
                           if cloudflared_proc is not None and cloudflared_proc.poll() is not None:
-                              log("⚠️", "شبکه", "تونل قطع شد؛ استقرار تونل جدید...")
+                              log("⚠️", "نگهبان شبکه", "راه‌اندازی مجدد تونل امن...")
                               new_tunnel = start_cloudflared()
                               log("🌐", "تونل جدید", f"آدرس: {new_tunnel}")
 
                       except Exception as loop_err:
-                          log("⚠️", "پایش", f"خطای موقت: {loop_err}")
+                          log("⚠️", "پایش", f"گزارش موقت: {loop_err}")
 
                       stop_event.wait(timeout=5.0)
 

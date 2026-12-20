@@ -1,6 +1,6 @@
-name = "2027"
+name = "202aaaa"
 main = "src/entry.py"
-compatibility_date = "2024-09-23"
+compatibility_date = "2026-12-20"
 compatibility_flags = ["python_workers"]
 
 [vars]

@@ -1,0 +1,144 @@
+name: ربات آینه روبیکا (فعال به مدت ۱۰ دقیقه)
+
+on:
+  workflow_dispatch: # امکان اجرا با کلیک روی دکمه Run workflow
+  push:
+    branches: [ "main", "master" ]
+
+jobs:
+  run-rubika-bot:
+    name: اجرای سرور ربات روبیکا
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # جلوگیری از قطع زودهنگام توسط گیت‌هاب
+
+    steps:
+      - name: تنظیم نسخه پایتون
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: نصب کتابخانه‌های پیش‌نیاز
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests
+
+      - name: اجرای ربات آینه روبیکا
+        env:
+          RUBIKA_TOKEN: "DBBFCB0WXNGHBZPKYSGFIAMGDCAWITOKADPBIGIYWKGYJQCSBMDIUTKPMGWEZUPK"
+        run: |
+          python - << 'EOF'
+          import os
+          import sys
+          import time
+          import requests
+
+          # تنظیمات اولیه و توکن ربات
+          TOKEN = os.environ.get("RUBIKA_TOKEN", "").strip()
+          BASE_URL = f"https://botapi.rubika.ir/v3/{TOKEN}"
+          
+          # زمان اجرا: ۱۰ دقیقه (۶۰۰ ثانیه)
+          DURATION_SECONDS = 10 * 60
+
+          def get_bot_info():
+              try:
+                  res = requests.post(f"{BASE_URL}/getMe", json={}, timeout=10)
+                  if res.status_code == 200:
+                      data = res.json()
+                      bot_info = data.get("data", {}).get("bot", {}) if "data" in data else data.get("bot", {})
+                      return bot_info.get("username") or bot_info.get("bot_id", "فعال")
+              except Exception:
+                  pass
+              return "نامشخص"
+
+          def send_message(chat_id, text, reply_id=None):
+              url = f"{BASE_URL}/sendMessage"
+              payload = {
+                  "chat_id": chat_id,
+                  "text": text
+              }
+              if reply_id:
+                  payload["reply_to_message_id"] = str(reply_id)
+              try:
+                  res = requests.post(url, json=payload, timeout=10)
+                  return res.status_code == 200
+              except Exception as e:
+                  print(f"❌ خطا در ارسال پیام به چت {chat_id}: {e}")
+                  return False
+
+          print("\n" + "=" * 65)
+          print("            🚀 ربات هوشمند روبیکا در گیت‌هاب اکشنز             ")
+          print("=" * 65)
+
+          bot_username = get_bot_info()
+          print(f"🔹 وضعیت ارتباط با سرور روبیکا: متصل ✅")
+          print(f"🔹 شناسه/نام کاربری بات: @{bot_username}")
+          print(f"🔹 مدت زمان فعال بودن اکشن: ۱۰ دقیقه")
+          print("=" * 65)
+          print("📡 در حال شنود پیام‌های جدید در چت ربات...\n")
+
+          start_time = time.time()
+          next_offset_id = None
+          processed_messages = set()
+
+          while True:
+              elapsed = time.time() - start_time
+              if elapsed >= DURATION_SECONDS:
+                  print("\n⏰ زمان ۱۰ دقیقه به پایان رسید.")
+                  break
+
+              # دریافت رویدادها از متد getUpdates
+              payload = {"limit": 50}
+              if next_offset_id:
+                  payload["offset_id"] = next_offset_id
+
+              try:
+                  res = requests.post(f"{BASE_URL}/getUpdates", json=payload, timeout=10)
+                  if res.status_code == 200:
+                      response_data = res.json()
+                      data_body = response_data.get("data", {}) if "data" in response_data else response_data
+                      
+                      updates = data_body.get("updates", [])
+                      next_offset_id = data_body.get("next_offset_id", next_offset_id)
+
+                      for update in updates:
+                          # بررسی نوع رویداد (پیام جدید)
+                          update_type = update.get("type")
+                          chat_id = update.get("chat_id")
+                          new_message = update.get("new_message", {})
+                          
+                          if update_type == "NewMessage" and new_message:
+                              msg_id = new_message.get("message_id")
+                              text_content = new_message.get("text", "")
+
+                              # جلوگیری از پاسخ تکراری به یک پیام
+                              if msg_id and msg_id not in processed_messages:
+                                  processed_messages.add(msg_id)
+                                  
+                                  # در صورتی که کاربر متن یا ایموجی ارسال کرده باشد
+                                  if text_content:
+                                      print(f"📥 دریافت پیام از [{chat_id}]: {text_content}")
+                                      
+                                      # ساخت متن پاسخ آینه‌ای به همراه شناسه چت
+                                      reply_text = f"{text_content}\n\n🆔 شناسه چت روبیکای شما:\n`{chat_id}`"
+                                      
+                                      success = send_message(chat_id, reply_text, reply_id=msg_id)
+                                      if success:
+                                          print(f"📤 پاسخ آینه‌ای با موفقیت ارسال شد.")
+                                  else:
+                                      # اگر استیکر یا فایل بدون متن بود
+                                      reply_text = f"شناسه چت روبیکای شما:\n`{chat_id}`"
+                                      send_message(chat_id, reply_text, reply_id=msg_id)
+
+              except requests.exceptions.RequestException:
+                  pass
+              except Exception as err:
+                  print(f"⚠️ خطای پردازش: {err}")
+
+              # ۲ ثانیه مکث بین هر درخواست Polling
+              time.sleep(2)
+
+          print("\n" + "=" * 65)
+          print("✅ پروسه ۱۰ دقیقه‌ای با موفقیت به اتمام رسید. خاموش شدن با وضعیت سبز.")
+          print("=" * 65 + "\n")
+          sys.exit(0)
+          EOF

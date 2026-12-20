@@ -18,12 +18,12 @@ permissions:
 
 jobs:
   compute-worker:
-    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (بهینه‌سازی ۱۰۰٪ قطعی)
+    name: 🛡️ مدیریت هوشمند فضای پردازشی و تونل امن (رفع خطای دسترسی Swap)
     runs-on: ubuntu-latest
     timeout-minutes: 188
 
     steps:
-      - name: 📦 مرحله ۱ از ۲ - بهینه‌سازی هاست، اجبار Swap شانزده گیگابایتی، هارد ۵۰ گیگ و سیستم
+      - name: 📦 مرحله ۱ از ۲ - بهینه‌سازی هاست، ساخت امن Swap، تخصیص ۵۰ گیگابایت هارد و سیستم
         shell: bash
         env:
           OPERATION_MODE: ${{ github.event.inputs.operation }}
@@ -82,18 +82,14 @@ jobs:
               log("✅", "بهینه‌سازی فضا", "فضای فیزیکی هاست با موفقیت پاک‌سازی و آماده شد.")
 
           def setup_swap_space() -> None:
-              log("💾", "حافظه مجازی", "بازنشانی و ساخت اجباری ۱۶ گیگابایت فضای Swap (جایگزین پیش‌فرض رانر)...")
-              swap_path = Path("/swapfile")
-              try:
-                  run_cmd(["swapoff", str(swap_path)], use_sudo=True, check=False, capture_output=True)
-              except Exception:
-                  pass
-              
-              swap_path.unlink(missing_ok=True)
-              run_cmd(["fallocate", "-l", "16G", str(swap_path)], use_sudo=True, check=True)
-              run_cmd(["chmod", "600", str(swap_path)], use_sudo=True, check=True)
-              run_cmd(["mkswap", str(swap_path)], use_sudo=True, check=True)
-              run_cmd(["swapon", str(swap_path)], use_sudo=True, check=True)
+              log("💾", "حافظه مجازی", "بازنشانی و ساخت اجباری ۱۶ گیگابایت فضای Swap با دسترسی ریشه...")
+              swap_path = str(Path("/swapfile"))
+              run_cmd(["swapoff", swap_path], use_sudo=True, check=False, capture_output=True)
+              run_cmd(["rm", "-f", swap_path], use_sudo=True, check=False, capture_output=True)
+              run_cmd(["fallocate", "-l", "16G", swap_path], use_sudo=True, check=True)
+              run_cmd(["chmod", "600", swap_path], use_sudo=True, check=True)
+              run_cmd(["mkswap", swap_path], use_sudo=True, check=True)
+              run_cmd(["swapon", swap_path], use_sudo=True, check=True)
               log("✅", "حافظه مجازی", "فضای دقیقاً ۱۶ گیگابایتی Swap با موفقیت جایگزین و فعال شد.")
 
           def purge_previous_workflow_runs() -> None:

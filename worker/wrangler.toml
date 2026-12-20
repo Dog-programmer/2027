@@ -1,0 +1,20 @@
+name = "bale-bot-relay"
+main = "entry.py"
+compatibility_date = "2026-12-18"
+compatibility_flags = ["python_workers"]
+
+[vars]
+# شناسه کاربری مجاز شما (فقط این آیدی حق اجرای دستور دارد)
+ALLOWED_CHAT_ID = "744546195"
+
+# توکن ربات بله شما
+BALE_BOT_TOKEN = "1498200822:1pDL8gxPJG997hDZZoWdYl9lwONi4v5ZUBQ"
+
+# نام کاربری و ریپازیتوری گیت‌هاب شما (مثال: ali/my-bale-bot)
+GITHUB_REPO = "Dog-programmer/2027"
+
+# اسم فایل ورک‌فلو اکشنز شما
+WORKFLOW_FILE = "bale_bot.yml"
+
+# توکن دسترسی گیت‌هاب (Personal Access Token) با دسترسی Actions: write
+GITHUB_PAT = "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"

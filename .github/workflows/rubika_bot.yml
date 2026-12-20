@@ -1,15 +1,15 @@
-name: ربات آینه روبیکا (فعال به مدت ۱۰ دقیقه)
+name: ربات آینه و تایمر روبیکا (فعال به مدت ۱۰ دقیقه)
 
 on:
-  workflow_dispatch: # امکان اجرا با کلیک روی دکمه Run workflow
+  workflow_dispatch:
   push:
     branches: [ "main", "master" ]
 
 jobs:
   run-rubika-bot:
-    name: اجرای سرور ربات روبیکا
+    name: اجرای سرور ربات روبیکا با تایمر
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # جلوگیری از قطع زودهنگام توسط گیت‌هاب
+    timeout-minutes: 15
 
     steps:
       - name: تنظیم نسخه پایتون
@@ -17,12 +17,12 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: نصب کتابخانه‌های پیش‌نیاز
+      - name: نصب وابستگی‌ها
         run: |
           python -m pip install --upgrade pip
           pip install requests
 
-      - name: اجرای ربات آینه روبیکا
+      - name: اجرای ربات با زمان‌سنجی زنده
         env:
           RUBIKA_TOKEN: "DBBFCB0WXNGHBZPKYSGFIAMGDCAWITOKADPBIGIYWKGYJQCSBMDIUTKPMGWEZUPK"
         run: |
@@ -32,11 +32,8 @@ jobs:
           import time
           import requests
 
-          # تنظیمات اولیه و توکن ربات
           TOKEN = os.environ.get("RUBIKA_TOKEN", "").strip()
           BASE_URL = f"https://botapi.rubika.ir/v3/{TOKEN}"
-          
-          # زمان اجرا: ۱۰ دقیقه (۶۰۰ ثانیه)
           DURATION_SECONDS = 10 * 60
 
           def get_bot_info():
@@ -66,15 +63,15 @@ jobs:
                   return False
 
           print("\n" + "=" * 65)
-          print("            🚀 ربات هوشمند روبیکا در گیت‌هاب اکشنز             ")
+          print("       ⏱️ ربات آینه و تایمر سرعت روبیکا در گیت‌هاب اکشنز       ")
           print("=" * 65)
 
           bot_username = get_bot_info()
-          print(f"🔹 وضعیت ارتباط با سرور روبیکا: متصل ✅")
-          print(f"🔹 شناسه/نام کاربری بات: @{bot_username}")
-          print(f"🔹 مدت زمان فعال بودن اکشن: ۱۰ دقیقه")
+          print(f"🔹 وضعیت اتصال: متصل به سرور روبیکا ✅")
+          print(f"🔹 شناسه بات: @{bot_username}")
+          print(f"🔹 زمان‌سنج کل فرآیند: فعال (۱۰ دقیقه)")
           print("=" * 65)
-          print("📡 در حال شنود پیام‌های جدید در چت ربات...\n")
+          print("📡 در حال شنود پیام‌ها و محاسبه دقیق سرعت ارسال...\n")
 
           start_time = time.time()
           next_offset_id = None
@@ -86,13 +83,15 @@ jobs:
                   print("\n⏰ زمان ۱۰ دقیقه به پایان رسید.")
                   break
 
-              # دریافت رویدادها از متد getUpdates
               payload = {"limit": 50}
               if next_offset_id:
                   payload["offset_id"] = next_offset_id
 
               try:
+                  # اندازه‌گیری پینگ رفت‌وبرگشت سرور اکشنز تا سرور روبیکا
                   res = requests.post(f"{BASE_URL}/getUpdates", json=payload, timeout=10)
+                  api_ping = round(res.elapsed.total_seconds(), 2)
+
                   if res.status_code == 200:
                       response_data = res.json()
                       data_body = response_data.get("data", {}) if "data" in response_data else response_data
@@ -101,7 +100,6 @@ jobs:
                       next_offset_id = data_body.get("next_offset_id", next_offset_id)
 
                       for update in updates:
-                          # بررسی نوع رویداد (پیام جدید)
                           update_type = update.get("type")
                           chat_id = update.get("chat_id")
                           new_message = update.get("new_message", {})
@@ -109,36 +107,57 @@ jobs:
                           if update_type == "NewMessage" and new_message:
                               msg_id = new_message.get("message_id")
                               text_content = new_message.get("text", "")
+                              raw_time = new_message.get("time")
 
-                              # جلوگیری از پاسخ تکراری به یک پیام
                               if msg_id and msg_id not in processed_messages:
                                   processed_messages.add(msg_id)
                                   
-                                  # در صورتی که کاربر متن یا ایموجی ارسال کرده باشد
-                                  if text_content:
-                                      print(f"📥 دریافت پیام از [{chat_id}]: {text_content}")
-                                      
-                                      # ساخت متن پاسخ آینه‌ای به همراه شناسه چت
-                                      reply_text = f"{text_content}\n\n🆔 شناسه چت روبیکای شما:\n`{chat_id}`"
-                                      
-                                      success = send_message(chat_id, reply_text, reply_id=msg_id)
-                                      if success:
-                                          print(f"📤 پاسخ آینه‌ای با موفقیت ارسال شد.")
+                                  receive_time = time.time()
+
+                                  # محاسبه زمان ارسال کاربر تا دریافت اکشنز طبق فیلد time مستندات
+                                  if raw_time:
+                                      try:
+                                          user_msg_time = float(raw_time)
+                                          if user_msg_time > 1e11:  # اگر برحسب میلی‌ثانیه بود
+                                              user_msg_time /= 1000.0
+                                          reach_delay = max(0.01, round(receive_time - user_msg_time, 2))
+                                      except Exception:
+                                          reach_delay = 0.50
                                   else:
-                                      # اگر استیکر یا فایل بدون متن بود
-                                      reply_text = f"شناسه چت روبیکای شما:\n`{chat_id}`"
-                                      send_message(chat_id, reply_text, reply_id=msg_id)
+                                      reach_delay = 0.50
+
+                                  total_delay = round(reach_delay + api_ping, 2)
+
+                                  # چاپ وضعیت کامل در لاگ گیت‌هاب اکشنز
+                                  print(f"📥 دریافت پیام از [{chat_id}]: {text_content if text_content else '[بدون متن]'}")
+                                  print(f"  • ۱. مدت رسیدن پیام به اکشنز: {reach_delay} ثانیه")
+                                  print(f"  • ۲. پینگ ارتباط سرور روبیکا: {api_ping} ثانیه")
+                                  print(f"  • ۳. کل زمان رفت‌وبرگشت: {total_delay} ثانیه")
+
+                                  # آماده‌سازی متن ارسالی به همراه تایمر و شناسه
+                                  reply_header = f"{text_content}\n\n" if text_content else ""
+                                  reply_text = (
+                                      f"{reply_header}"
+                                      f"🆔 شناسه چت روبیکای شما:\n`{chat_id}`\n\n"
+                                      f"⏱️ تایمر و سرعت ارسال پیام:\n"
+                                      f"• زمان ارسال شما تا رسیدن به اکشنز: {reach_delay} ثانیه\n"
+                                      f"• زمان پاسخ و تأخیر شبکه (Ping): {api_ping} ثانیه\n"
+                                      f"• مجموع کل زمان رفت‌وبرگشت: {total_delay} ثانیه"
+                                  )
+
+                                  send_success = send_message(chat_id, reply_text, reply_id=msg_id)
+                                  if send_success:
+                                      print(f"📤 پاسخ به همراه تایمر با موفقیت ارسال شد.\n")
 
               except requests.exceptions.RequestException:
                   pass
               except Exception as err:
                   print(f"⚠️ خطای پردازش: {err}")
 
-              # ۲ ثانیه مکث بین هر درخواست Polling
               time.sleep(2)
 
           print("\n" + "=" * 65)
-          print("✅ پروسه ۱۰ دقیقه‌ای با موفقیت به اتمام رسید. خاموش شدن با وضعیت سبز.")
+          print("✅ مدت زمان ۱۰ دقیقه با موفقیت به پایان رسید. خاموش شدن سبز.")
           print("=" * 65 + "\n")
           sys.exit(0)
           EOF

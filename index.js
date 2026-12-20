@@ -1,4 +1,4 @@
-const VERSION = "3.0";
+const VERSION = "3.1";
 
 export default {
   async fetch(request, env) {
@@ -40,7 +40,12 @@ export default {
       );
     }
 
-    // ۴. حذف وب‌هوک
+    // ۴. تست اختصاصی اعتبار توکن گیت‌هاب
+    if (path === "/api/test-github") {
+      return await testGithubConnection(repo, pat);
+    }
+
+    // ۵. حذف وب‌هوک
     if (path === "/api/delete-webhook") {
       const res = await baleApiCall(token, "deleteWebhook");
       return new Response(JSON.stringify(res, null, 2), {
@@ -48,12 +53,52 @@ export default {
       });
     }
 
-    // ۵. صفحه اصلی (داشبورد مدیریتی)
-    return new Response(renderDashboard(baseUrl, allowedChatId, repo), {
+    // ۶. صفحه اصلی داشبورد
+    return new Response(renderDashboard(baseUrl, allowedChatId, repo, pat), {
       headers: { "Content-Type": "text/html; charset=utf-8" },
     });
   },
 };
+
+async function testGithubConnection(repo, pat) {
+  if (!pat || pat === "PUT_YOUR_GHP_TOKEN_HERE") {
+    return new Response(JSON.stringify({
+      ok: false,
+      error: "توکن گیت‌هاب هنوز وارد نشده است! توکن با ghp_ را در تنظیمات کلودفلر وارد کنید."
+    }, null, 2), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+  }
+
+  const testUrl = `https://api.github.com/repos/${repo}`;
+  try {
+    const res = await fetch(testUrl, {
+      headers: {
+        Authorization: `Bearer ${pat}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Bale-Bot-3.1-Worker",
+      },
+    });
+    const data = await res.json();
+    if (res.status === 200) {
+      return new Response(JSON.stringify({
+        ok: true,
+        status: "Connected ✅",
+        repository: data.full_name,
+        message: "توکن کاملاً معتبر است و دسترسی به گیت‌هاب برقرار است! آماده اجرای دستورات بله."
+      }, null, 2), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    } else {
+      return new Response(JSON.stringify({
+        ok: false,
+        status: `HTTP ${res.status} ❌`,
+        error: data.message || "Bad credentials",
+        hint: "توکن اشتباه یا منقضی است. توکن جدید با دسترسی repo و workflow بسازید."
+      }, null, 2), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
+  } catch (e) {
+    return new Response(JSON.stringify({ ok: false, error: String(e) }, null, 2), {
+      headers: { "Content-Type": "application/json; charset=utf-8" }
+    });
+  }
+}
 
 async function handleBaleWebhook(request, token, allowedId, repo, pat, workflow) {
   let data;
@@ -104,7 +149,7 @@ async function handleBaleWebhook(request, token, allowedId, repo, pat, workflow)
       senderId,
       `⚡️ **دستور دریافت شد رفیق!**\n\n` +
       `📝 فرمان: \`${text.slice(0, 100)}\`\n` +
-      `🚀 در حال ارسال به موتور اکشنز... فایل‌ها و گزارش مستقیم ارسال خواهند شد!`
+      `🚀 در حال ارسال به موتور اکشنز...`
     );
 
     const { ok, errMsg } = await triggerGithub(pat, repo, workflow, text);
@@ -112,7 +157,7 @@ async function handleBaleWebhook(request, token, allowedId, repo, pat, workflow)
       await sendBaleMessage(
         token,
         senderId,
-        `❌ **خطا در راه‌اندازی اکشنز:**\n\`${errMsg}\``
+        `❌ **خطا در راه‌اندازی اکشنز:**\n\`${errMsg}\`\n\n💡 توکن GITHUB_PAT در کلودفلر نامعتبر است. از پنل وب گزینه تست گیت‌هاب را بزنید.`
       );
     }
     return new Response("OK", { status: 200 });
@@ -153,7 +198,7 @@ async function triggerGithub(pat, repo, workflow, command) {
         Authorization: `Bearer ${pat}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "Bale-Bot-3.0-Worker",
+        "User-Agent": "Bale-Bot-3.1-Worker",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -169,7 +214,10 @@ async function triggerGithub(pat, repo, workflow, command) {
   }
 }
 
-function renderDashboard(baseUrl, adminId, repo) {
+function renderDashboard(baseUrl, adminId, repo, pat) {
+  const hasPat = pat && pat !== "PUT_YOUR_GHP_TOKEN_HERE";
+  const patMasked = hasPat ? `${pat.slice(0, 6)}...${pat.slice(-4)}` : "تنظیم نشده ⚠️";
+
   return `<!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
 <head>
@@ -229,7 +277,7 @@ function renderDashboard(baseUrl, adminId, repo) {
 <body>
     <div class="dashboard">
         <div class="top-bar">
-            <div class="brand">👑 Bale Bot 3.0 Relay Engine <span style="font-size:0.75rem; background:rgba(56,189,248,0.15); padding:3px 8px; border-radius:8px;">v${VERSION}</span></div>
+            <div class="brand">👑 Bale Bot 3.1 Relay Engine <span style="font-size:0.75rem; background:rgba(56,189,248,0.15); padding:3px 8px; border-radius:8px;">v${VERSION}</span></div>
             <button class="theme-toggle" onclick="toggleTheme()" id="themeBtn">🌓 تغییر حالت تم</button>
         </div>
 
@@ -247,23 +295,24 @@ function renderDashboard(baseUrl, adminId, repo) {
                 <div class="value">${repo || "مخزن اصلی"}</div>
             </div>
             <div class="card">
-                <div class="label">⚡️ وضعیت پل ارتباطی</div>
-                <div class="value">دوکاره (بله چت + گیت‌هاب)</div>
+                <div class="label">🔑 وضعیت توکن گیت‌هاب (PAT)</div>
+                <div class="value">${patMasked}</div>
             </div>
         </div>
 
         <div class="buttons">
             <button class="btn btn-blue" onclick="setWebhook()">🔄 راه‌اندازی و ست وب‌هوک بله</button>
-            <button class="btn btn-outline" onclick="fetchLogs()">📊 استعلام زنده وضعیت ربات (JSON)</button>
-            <button class="btn btn-danger" onclick="deleteWebhook()">🗑 حذف وب‌هوک (حالت دستی)</button>
+            <button class="btn btn-outline" style="border-color: #38bdf8;" onclick="testGithub()">🐙 تست اتصال گیت‌هاب</button>
+            <button class="btn btn-outline" onclick="fetchLogs()">📊 استعلام وضعیت ربات (JSON)</button>
+            <button class="btn btn-danger" onclick="deleteWebhook()">🗑 حذف وب‌هوک</button>
         </div>
 
-        <div class="label" style="margin-bottom: 6px;">📋 خروجی زنده لاگ و وضعیت وب‌سرویس بله (JSON Output):</div>
+        <div class="label" style="margin-bottom: 6px;">📋 خروجی زنده لاگ و وضعیت وب‌سرویس (JSON Output):</div>
         <div class="console-wrap">
-            <pre class="console" id="logBox">// سیستم فعال است. برای بررسی ارتباط روی دکمه استعلام کلیک کنید...</pre>
+            <pre class="console" id="logBox">// سیستم فعال است. برای بررسی توکن گیت‌هاب، روی «تست اتصال گیت‌هاب» کلیک کنید...</pre>
         </div>
 
-        <div class="footer">Cloudflare Native Edge Runtime | Bale Bot 3.0 Hybrid Engine</div>
+        <div class="footer">Cloudflare Native Edge Runtime | Bale Bot 3.1 Relay Engine</div>
     </div>
 
     <script>
@@ -275,6 +324,18 @@ function renderDashboard(baseUrl, adminId, repo) {
         }
         const savedTheme = localStorage.getItem('bale_theme') || 'dark';
         document.documentElement.setAttribute('data-theme', savedTheme);
+
+        async function testGithub() {
+            const box = document.getElementById('logBox');
+            box.textContent = '> در حال بررسی توکن و تست اتصال به گیت‌هاب...';
+            try {
+                const res = await fetch('/api/test-github');
+                const data = await res.json();
+                box.textContent = JSON.stringify(data, null, 2);
+            } catch(e) {
+                box.textContent = JSON.stringify({"error": String(e)}, null, 2);
+            }
+        }
 
         async function setWebhook() {
             const box = document.getElementById('logBox');
@@ -307,9 +368,9 @@ function renderDashboard(baseUrl, adminId, repo) {
                 const res = await fetch('/api/delete-webhook');
                 const data = await res.json();
                 box.textContent = JSON.stringify(data, null, 2);
-            } catch(e) {
+            } catch(e) {{
                 box.textContent = JSON.stringify({"error": String(e)}, null, 2);
-            }
+            }}
         }
     </script>
 </body>

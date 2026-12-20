@@ -10,8 +10,8 @@ class Default(WorkerEntrypoint):
     SIGNATURE = "👑 #Yoshik_2025 | @Yoshik_2025 👑"
     MAX_TOTAL_POSTS = 50
     BATCH_SIZE = 10
-    BATCH_PAUSE_SECONDS = 5  # ۵ ثانیه مکث بین هر دسته ۱۰ تایی
-    MESSAGE_INTERVAL = 0.5   # نیم ثانیه فاصله بین تک‌تک پیام‌ها جهت ضد Flood کامل
+    BATCH_PAUSE_SECONDS = 5  # ۵ ثانیه مکث کامل بین هر دسته ۱۰ تایی
+    MESSAGE_INTERVAL = 1.05  # ۱.۰۵ ثانیه فاصله استاندارد تا سطل تلگرام روی عدد ۵ قفل نکند
 
     async def fetch(self, request):
         try:
@@ -65,7 +65,7 @@ class Default(WorkerEntrypoint):
                     if text in ("✅", "✔️", "☑️", "تیک سبز"):
                         return Response("OK")
 
-                    # منوی اصلی و شروع مجدد
+                    # منوی اصلی و شروع مجدد (فوری و بدون قطعی)
                     if text.startswith("/start") or text in ("❤️‍🔥 شروع مجدد", "/restart", "شروع مجدد", "منو"):
                         return await self.send_admin_panel(bot_token, channel_id, chat_id, from_id, base_url)
 
@@ -108,15 +108,13 @@ class Default(WorkerEntrypoint):
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    # مبهم‌سازی لینک‌ها بدون هیچ پرانتز اضافی
+    # مبهم‌سازی لینک‌ها بدون پرانتز
     def apply_tools(self, text: str) -> str:
         if not text:
             return ""
 
-        # حذف پرانتز در صورتی که کاربر لینک را داخل () گذاشته باشد
         text = re.sub(r'[\{\(]\s*(https?://[^\s\)\}\<\>]+)\s*[\}\)]', r'\1', text)
 
-        # تبدیل لینک‌ها به متن هایپرلینک بدون پرانتز
         def replace_url(match):
             full = match.group(0)
             url = match.group(2)
@@ -125,8 +123,6 @@ class Default(WorkerEntrypoint):
             return f'<a href="{url}">این یک لینک است بزن روش</a>'
 
         text = re.sub(r'(href=")?(https?://[^\s\)\}\<\>]+)', replace_url, text)
-
-        # تار کردن متون غیرلینکی داخل پرانتز
         text = re.sub(r'[\{\(](?!<a href)([\s\S]+?)[\}\)]', r'<tg-spoiler>\1</tg-spoiler>', text)
         return text
 
@@ -160,7 +156,6 @@ class Default(WorkerEntrypoint):
             if num_match:
                 count = int(num_match.group(1))
 
-                # شرط سقف ۵۰ تایی
                 if count > self.MAX_TOTAL_POSTS:
                     err_msg = (
                         f"⚠️ <b>خطا در ارسال:</b> سقف مجاز حداکثر ۵۰ پست است!\n\n"
@@ -226,30 +221,28 @@ class Default(WorkerEntrypoint):
 
         for b_index, batch in enumerate(batches):
             for m in batch:
-                # ارسال هوشمند همراه با مدیریت خودکار Flood
                 ok = await self.send_message_with_smart_retry(token, channel_id, m)
                 if ok:
                     success_count += 1
 
-                # فاصله نیم ثانیه‌ای استاندارد تلگرام بین پیام‌ها
+                # فاصله ۱.۰۵ ثانیه‌ای برای پر ماندن سطل توکن تلگرام (جلوگیری از شکستن دسته به ۵ تا)
                 await asyncio.sleep(self.MESSAGE_INTERVAL)
 
-            # مکث دقیق ۵ ثانیه‌ای بین هر دسته ۱۰ تایی
+            # مکث دقیق ۵ ثانیه‌ای بین هر دسته کامل ۱۰ تایی
             if b_index < len(batches) - 1:
                 await asyncio.sleep(self.BATCH_PAUSE_SECONDS)
 
-        # ارسال فقط یک پیام خلاصه در پایان کار
+        # ارسال فقط یک پیام خلاصه در پایان
         if total_posts > 1:
             report = (
                 f"✅ <b>عملیات ارسال به کانال به پایان رسید.</b>\n\n"
                 f"📊 <b>تعداد کل:</b> {total_posts} پست\n"
-                f"🚀 <b>ارسال موفق:</b> {success_count} پست در دسته‌های ۱۰ تایی با مکث ۵ ثانیه منتشر گردید."
+                f"🚀 <b>ارسال موفق:</b> {success_count} پست در دسته‌های کامل ۱۰ تایی با مکث ۵ ثانیه منتشر گردید."
             )
             await self.telegram_call(token, "sendMessage", {"chat_id": admin_chat_id, "text": report, "parse_mode": "HTML"})
 
         return Response("OK")
 
-    # ارسال هوشمند و بدون نمایش ارور در صورت برخورد با محدودیت موقت تلگرام
     async def send_message_with_smart_retry(self, token, channel_id, message):
         for attempt in range(3):
             body = {
@@ -284,7 +277,6 @@ class Default(WorkerEntrypoint):
                 return True
 
             err_desc = res.get("description", "").lower()
-            # اگر تلگرام گفت صبر کنید، ربات در سکوت و خودکار صبر می‌کند و دوباره ارسال می‌کند
             if "retry after" in err_desc:
                 match = re.search(r'retry after (\d+)', err_desc)
                 wait_sec = int(match.group(1)) if match else 5

@@ -1,9 +1,0 @@
-name = "202aaaa"
-main = "src/entry.py"
-compatibility_date = "2026-12-20"
-compatibility_flags = ["python_workers", "disable_python_external_sdk"]
-
-[vars]
-BOT_TOKEN = "8906872985:AAE5dC8clEVWxy68Sp7iVShDgomMdPuYuHI"
-CHANNEL_ID = "-1005777508503"
-MY_CHAT_ID = "1299749738"

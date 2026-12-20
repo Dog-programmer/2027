@@ -1,0 +1,107 @@
+name: بررسی مشخصات و منابع سرور اکشنز
+
+# امکان اجرای دستی از تب Actions و همچنین اجرا هنگام پوش (Push)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main", "master" ]
+
+jobs:
+  check-system-resources:
+    name: استخراج مشخصات و منابع رانر
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: تنظیم نسخه پایتون
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: نصب وابستگی‌های لازم
+        run: |
+          python -m pip install --upgrade pip
+          pip install psutil requests
+
+      - name: اجرای اسکریپت بررسی سیستم و دریافت اطلاعات
+        run: |
+          python - << 'EOF'
+          import sys
+          import platform
+          import os
+          import shutil
+          import requests
+          import psutil
+
+          def تبدیل_حجم(تعداد_بایت):
+              for واحد in ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت']:
+                  if تعداد_بایت < 1024:
+                      return f"{تعداد_بایت:.2f} {واحد}"
+                  تعداد_بایت /= 1024
+              return f"{تعداد_بایت:.2f} پتابایت"
+
+          def دریافت_آیپی():
+              سایت‌ها = [
+                  'https://api.ipify.org',
+                  'https://ifconfig.me/ip',
+                  'https://icanhazip.com'
+              ]
+              for آدرس in سایت‌ها:
+                  try:
+                      پاسخ = requests.get(آدرس, timeout=5)
+                      if پاسخ.status_code == 200:
+                          return پاسخ.text.strip()
+                  except Exception:
+                      continue
+              return "شناسایی نشد"
+
+          print("\n" + "=" * 65)
+          print("            گزارش وضعیت کامل سرور گیت‌هاب اکشنز            ")
+          print("=" * 65)
+
+          # ۱. مشخصات سیستم‌عامل
+          print("\n🔹 مشخصات سیستم‌عامل:")
+          print(f"  • سیستم‌عامل: {platform.system()}")
+          print(f"  • توزیع و نگارش: {platform.release()}")
+          print(f"  • نسخه کرنل و بیلد: {platform.version()}")
+          print(f"  • معماری پردازنده: {platform.machine()}")
+          print(f"  • نام گره (Hostname): {platform.node()}")
+
+          # ۲. آدرس آی‌پی عمومی
+          print("\n🔹 شبکه و اتصال:")
+          آیپی_اکشنز = دریافت_آیپی()
+          print(f"  • آدرس آی‌پی عمومی (Public IP): {آیپی_اکشنز}")
+
+          # ۳. منابع پردازنده (CPU)
+          print("\n🔹 مشخصات و منابع پردازنده (CPU):")
+          هسته‌های_منطقی = os.cpu_count() or "نامشخص"
+          هسته‌های_فیزیکی = psutil.cpu_count(logical=False)
+          print(f"  • هسته‌های فیزیکی: {هسته‌های_فیزیکی}")
+          print(f"  • هسته‌های منطقی (Threads): {هسته‌های_منطقی}")
+          فرکانس = psutil.cpu_freq()
+          if فرکانس:
+              print(f"  • فرکانس پردازنده: {فرکانس.current:.2f} مگاهرتز")
+          مصرف_پردازنده = psutil.cpu_percent(interval=1)
+          print(f"  • درصد استفاده لحظه‌ای: {مصرف_پردازنده}%")
+
+          # ۴. منابع حافظه موقت (RAM)
+          print("\n🔹 مشخصات و منابع رم (RAM):")
+          رم = psutil.virtual_memory()
+          print(f"  • کل حافظه رم: {تبدیل_حجم(رم.total)}")
+          print(f"  • حافظه در دسترس: {تبدیل_حجم(رم.available)}")
+          print(f"  • حافظه استفاده شده: {تبدیل_حجم(رم.used)} ({رم.percent}%)")
+
+          # ۵. منابع دیسک و حافظه ذخیره‌سازی
+          print("\n🔹 مشخصات فضای ذخیره‌سازی (Disk):")
+          کل_دیسک, مصرف_دیسک, خالی_دیسک = shutil.disk_usage("/")
+          درصد_مصرف_دیسک = round((مصرف_دیسک / کل_دیسک) * 100, 2)
+          print(f"  • کل حجم دیسک ریشه (/): {تبدیل_حجم(کل_دیسک)}")
+          print(f"  • حجم اشغال‌شده: {تبدیل_حجم(مصرف_دیسک)} ({درصد_مصرف_دیسک}%)")
+          print(f"  • حجم آزاد باقی‌مانده: {تبدیل_حجم(خالی_دیسک)}")
+
+          print("\n" + "=" * 65)
+          print("✅ تمام بررسی‌ها با موفقیت ثبت شد. عملیات به پایان رسید.")
+          print("=" * 65 + "\n")
+
+          # خروج موفقیت‌آمیز برای تیک سبز
+          sys.exit(0)
+          EOF

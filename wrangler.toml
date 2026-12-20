@@ -1,4 +1,9 @@
-name = "yoshik-telegram-bot"
+name = "2027"
 main = "src/entry.py"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["python_workers"]
+
+[vars]
+BOT_TOKEN = "8906872985:AAE5dC8clEVWxy68Sp7iVShDgomMdPuYuHI"
+CHANNEL_ID = "-1005777508503"
+MY_CHAT_ID = "1299749738"

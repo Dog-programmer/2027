@@ -1,6 +1,5 @@
 name: بررسی مشخصات و منابع سرور اکشنز
 
-# امکان اجرای دستی از تب Actions و همچنین اجرا هنگام پوش (Push)
 on:
   workflow_dispatch:
   push:
@@ -32,24 +31,24 @@ jobs:
           import requests
           import psutil
 
-          def تبدیل_حجم(تعداد_بایت):
-              for واحد in ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت']:
-                  if تعداد_بایت < 1024:
-                      return f"{تعداد_بایت:.2f} {واحد}"
-                  تعداد_بایت /= 1024
-              return f"{تعداد_بایت:.2f} پتابایت"
+          def format_bytes(bytes_num):
+              for unit in ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت']:
+                  if bytes_num < 1024:
+                      return f"{bytes_num:.2f} {unit}"
+                  bytes_num /= 1024
+              return f"{bytes_num:.2f} پتابایت"
 
-          def دریافت_آیپی():
-              سایت‌ها = [
+          def get_runner_ip():
+              urls = [
                   'https://api.ipify.org',
                   'https://ifconfig.me/ip',
                   'https://icanhazip.com'
               ]
-              for آدرس in سایت‌ها:
+              for url in urls:
                   try:
-                      پاسخ = requests.get(آدرس, timeout=5)
-                      if پاسخ.status_code == 200:
-                          return پاسخ.text.strip()
+                      res = requests.get(url, timeout=5)
+                      if res.status_code == 200:
+                          return res.text.strip()
                   except Exception:
                       continue
               return "شناسایی نشد"
@@ -64,44 +63,44 @@ jobs:
           print(f"  • توزیع و نگارش: {platform.release()}")
           print(f"  • نسخه کرنل و بیلد: {platform.version()}")
           print(f"  • معماری پردازنده: {platform.machine()}")
-          print(f"  • نام گره (Hostname): {platform.node()}")
+          print(f"  • نام میزبان (Hostname): {platform.node()}")
 
           # ۲. آدرس آی‌پی عمومی
           print("\n🔹 شبکه و اتصال:")
-          آیپی_اکشنز = دریافت_آیپی()
-          print(f"  • آدرس آی‌پی عمومی (Public IP): {آیپی_اکشنز}")
+          ip = get_runner_ip()
+          print(f"  • آدرس آی‌پی عمومی (Public IP): {ip}")
 
           # ۳. منابع پردازنده (CPU)
           print("\n🔹 مشخصات و منابع پردازنده (CPU):")
-          هسته‌های_منطقی = os.cpu_count() or "نامشخص"
-          هسته‌های_فیزیکی = psutil.cpu_count(logical=False)
-          print(f"  • هسته‌های فیزیکی: {هسته‌های_فیزیکی}")
-          print(f"  • هسته‌های منطقی (Threads): {هسته‌های_منطقی}")
-          فرکانس = psutil.cpu_freq()
-          if فرکانس:
-              print(f"  • فرکانس پردازنده: {فرکانس.current:.2f} مگاهرتز")
-          مصرف_پردازنده = psutil.cpu_percent(interval=1)
-          print(f"  • درصد استفاده لحظه‌ای: {مصرف_پردازنده}%")
+          logical_cores = os.cpu_count() or "نامشخص"
+          physical_cores = psutil.cpu_count(logical=False)
+          print(f"  • تعداد هسته‌های فیزیکی: {physical_cores}")
+          print(f"  • تعداد هسته‌های منطقی (Threads): {logical_cores}")
+          freq = psutil.cpu_freq()
+          if freq:
+              print(f"  • فرکانس کنونی پردازنده: {freq.current:.2f} مگاهرتز")
+          cpu_percent = psutil.cpu_percent(interval=1)
+          print(f"  • درصد استفاده لحظه‌ای پردازنده: {cpu_percent}%")
 
           # ۴. منابع حافظه موقت (RAM)
           print("\n🔹 مشخصات و منابع رم (RAM):")
-          رم = psutil.virtual_memory()
-          print(f"  • کل حافظه رم: {تبدیل_حجم(رم.total)}")
-          print(f"  • حافظه در دسترس: {تبدیل_حجم(رم.available)}")
-          print(f"  • حافظه استفاده شده: {تبدیل_حجم(رم.used)} ({رم.percent}%)")
+          ram = psutil.virtual_memory()
+          print(f"  • کل حافظه رم: {format_bytes(ram.total)}")
+          print(f"  • رم آزاد و در دسترس: {format_bytes(ram.available)}")
+          print(f"  • رم مصرف‌شده: {format_bytes(ram.used)} ({ram.percent}%)")
 
           # ۵. منابع دیسک و حافظه ذخیره‌سازی
           print("\n🔹 مشخصات فضای ذخیره‌سازی (Disk):")
-          کل_دیسک, مصرف_دیسک, خالی_دیسک = shutil.disk_usage("/")
-          درصد_مصرف_دیسک = round((مصرف_دیسک / کل_دیسک) * 100, 2)
-          print(f"  • کل حجم دیسک ریشه (/): {تبدیل_حجم(کل_دیسک)}")
-          print(f"  • حجم اشغال‌شده: {تبدیل_حجم(مصرف_دیسک)} ({درصد_مصرف_دیسک}%)")
-          print(f"  • حجم آزاد باقی‌مانده: {تبدیل_حجم(خالی_دیسک)}")
+          disk_total, disk_used, disk_free = shutil.disk_usage("/")
+          disk_percent = round((disk_used / disk_total) * 100, 2)
+          print(f"  • کل حجم دیسک ریشه (/): {format_bytes(disk_total)}")
+          print(f"  • حجم اشغال‌شده: {format_bytes(disk_used)} ({disk_percent}%)")
+          print(f"  • حجم آزاد باقی‌مانده: {format_bytes(disk_free)}")
 
           print("\n" + "=" * 65)
-          print("✅ تمام بررسی‌ها با موفقیت ثبت شد. عملیات به پایان رسید.")
+          print("✅ تمام بررسی‌ها با موفقیت انجام شد. وضعیت سبز است.")
           print("=" * 65 + "\n")
 
-          # خروج موفقیت‌آمیز برای تیک سبز
+          # خروج موفقیت‌آمیز برای دریافت تیک سبز (✔)
           sys.exit(0)
           EOF

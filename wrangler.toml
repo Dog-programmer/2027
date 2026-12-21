@@ -1,0 +1,27 @@
+name = "2027"
+main = "entry.py"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["python_workers"]
+
+[vars]
+# ۱. توکن اختصاصی ربات بله (دریافت شده از BotFather بله)
+BALE_BOT_TOKEN = "1498200822:TY4NU75Uwtq8VqkkGBichF622WtyJQ1-RzY"
+
+# ۲. شناسه عددی چت شما در بله (فقط اعداد آیدی کاربری شما)
+ADMIN_CHAT_ID = "744546195"
+
+# ۳. نام مخزن گیت‌هاب به فرمت کاربر/مخزن (مثال: myuser/bale-bot-3)
+GITHUB_REPO = "Dog-programmer/2027"
+
+# ۴. توکن دسترسی اختصاصی گیت‌هاب (Personal Access Token با دسترسی repo و workflow)
+GITHUB_PAT = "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"
+
+# ۵. نشانی کامل ورکر شما در کلودفلر (بدون اسلش پایانی)
+WORKER_URL = "https://2027.us-1987-usa.workers.dev"
+
+# ۶. مسیر امنیتی و تصادفی اختصاصی شما برای پنل وب
+PANEL_UUID = "8f3b4e12-c7a5-4921-96d8-e32a67cb91f4"
+
+# ۷. مشخصات ورک‌فلو موتور اصلی
+WORKFLOW_FILE = "bale_bot.yml"
+GIT_BRANCH = "main"

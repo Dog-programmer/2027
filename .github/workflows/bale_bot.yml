@@ -26,7 +26,7 @@ jobs:
   bale-master-engine:
     name: "موتور پایدار بله بات 3.0 (بله)"
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     if: >-
       github.actor != 'github-actions[bot]' &&
       (
@@ -2186,7 +2186,7 @@ jobs:
               max(0, int(os.environ.get("DISK_DYNAMIC_CAP_BYTES", str(50 * 1024**3))))
           )
           SAFETY_RESERVE_BYTES = 10 * 1024**3
-          WATCHDOG_SECONDS = 17880
+          WATCHDOG_SECONDS = 21599
 
           RUNNER_CACHE_DIRS = (
               "/usr/local/lib/android",
@@ -3536,8 +3536,8 @@ jobs:
 
                   for item_counter, u in enumerate(urls, 1):
                       if (time.time() - start_ts) >= WATCHDOG_SECONDS:
-                          print("⚠️ زمان به آستانه امن ۲۶۵ دقیقه رسید؛ توقف امن.", flush=True)
-                          short_error_logs.append("توقف خودکار پس از ۲۶۵ دقیقه برای حفظ امنیت زمان اجرا")
+                          print("⚠️ زمان به آستانه امن ۵ ساعت و ۵۹ دقیقه و ۵۹ ثانیه رسید؛ توقف امن.", flush=True)
+                          short_error_logs.append("توقف خودکار پس از ۵ ساعت و ۵۹ دقیقه و ۵۹ ثانیه برای حفظ امنیت زمان اجرا")
                           break
 
                       link_code = rc.generate_link_code(15)
@@ -3792,7 +3792,7 @@ jobs:
           MAX_JPEG_DIM = 65000
           MAX_SINGLE_FILE_BYTES = 40 * 1000 * 1000
           POST_LOAD_WAIT_MS = 2500
-          WATCHDOG_LIMIT_SECONDS = 17880
+          WATCHDOG_LIMIT_SECONDS = 21599
           CONTEXT_RECYCLE_EVERY = 15
           BROWSER_RECYCLE_EVERY = 45
 
@@ -4697,7 +4697,7 @@ jobs:
                   shutil.rmtree(work_dir, ignore_errors=True)
                   s_end = rc.get_tehran_shamsi_info()
                   diag_block = rc.get_runner_diagnostics(PEAK_WORK_BYTES, CUMULATIVE_DISK_BYTES)
-                  wd_note = "\n⏳ به علت رسیدن به سقف زمانی ۲۶۵ دقیقه، عملیات با تحویل تمام موارد ثبت‌شده متوقف شد." if watchdog_triggered else ""
+                  wd_note = "\n⏳ به علت رسیدن به سقف زمانی ۵ ساعت و ۵۹ دقیقه و ۵۹ ثانیه، عملیات با تحویل تمام موارد ثبت‌شده متوقف شد." if watchdog_triggered else ""
 
                   short_errs = [f"باز نشدن/کپچا: `{u}`" for u in failed_pages[:5]]
                   short_errs.extend(
@@ -4883,7 +4883,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: "🧹 پاک‌سازی تضمینی پیش از پایان ۵ ساعت"
+      - name: "🧹 پاک‌سازی تضمینی پیش از پایان ۶ ساعت"
         if: always() && steps.pre-auth.outputs.authorized == 'true'
         run: |
           set +e

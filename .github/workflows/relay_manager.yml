@@ -11,6 +11,10 @@ on:
         options:
           - "نصب و راه‌اندازی ورکر (پایتون)"
           - "حذف کامل ورکر و بازگشت به حالت دستی"
+      github_pat:
+        description: "توکن دسترسی شخصی گیت‌هاب (PAT را اینجا وارد کنید):"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -18,32 +22,35 @@ permissions:
 
 jobs:
   manage-relay:
-    name: "مدیریت خودکار پل ارتباطی ورکر کلودفلر"
+    name: "مدیریت پل ارتباطی ورکر کلودفلر (پایتون)"
     runs-on: ubuntu-latest
     steps:
       - name: "📥 دریافت کدهای مخزن"
         uses: actions/checkout@v4
 
       # ==========================================================
-      # استخراج خودکار سکرت‌ها و ساخت ورکر پایتون
+      # ساخت ورکر پایتون و دریافت توکن
       # ==========================================================
-      - name: "🐍 ساخت فایل‌های ورکر پایتون با آخرین نسخه کلودفلر"
+      - name: "🐍 ساخت فایل‌های ورکر پایتون"
         if: github.event.inputs.action_type == 'نصب و راه‌اندازی ورکر (پایتون)'
         env:
           REPO_NAME: ${{ github.repository }}
           REPO_SIMPLE: ${{ github.event.repository.name }}
-          # خواندن کاملاً خودکار مقادیر از Repository Secrets شما
           BALE_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
           BALE_CHAT: ${{ secrets.BALE_CHAT_ID || vars.BALE_CHAT_ID }}
-          GH_PAT: ${{ secrets.GH_PAT || secrets.BALE_VARIABLES_TOKEN || secrets.GITHUB_TOKEN }}
+          # استفاده از توکنی که در کادر وارد می‌کنید
+          INPUT_PAT: ${{ github.event.inputs.github_pat }}
+          SECRET_PAT: ${{ secrets.GH_PAT || secrets.BALE_VARIABLES_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           WORKER_NAME=$(echo "$REPO_SIMPLE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')
           
-          # دریافت خودکار تاریخ روز جاری جهت استفاده از آخرین نسخه ران‌تایم کلودفلر
+          # دریافت آخرین نسخه روز ران‌تایم کلودفلر
           CURRENT_DATE=$(date +%Y-%m-%d)
-          echo "📅 آخرین نسخه کلودفلر ورکرز ثبت شد: $CURRENT_DATE"
+          
+          # انتخاب توکن وارد شده در کادر ورودی
+          FINAL_PAT="${INPUT_PAT:-$SECRET_PAT}"
 
-          # ۱. ساخت wrangler.toml با آخرین نسخه و سازگاری کامل پایتون
+          # ۱. ساخت wrangler.toml با آخرین نسخه کلودفلر و فلگ پایتون
           cat << TOML_EOF > wrangler.toml
           name = "$WORKER_NAME"
           main = "entry.py"
@@ -54,11 +61,11 @@ jobs:
           GITHUB_REPO = "$REPO_NAME"
           BALE_BOT_TOKEN = "$BALE_TOKEN"
           ADMIN_CHAT_ID = "$BALE_CHAT"
-          GITHUB_PAT = "$GH_PAT"
+          GITHUB_PAT = "$FINAL_PAT"
           VERSION = "3.0"
           TOML_EOF
 
-          # ۲. کدهای ورکر به زبان ۱۰۰٪ پایتون (entry.py) با تشخیص خودکار آدرس
+          # ۲. کدهای ورکر به زبان ۱۰۰٪ پایتون (entry.py) با تشخیص خودکار آدرس دامنه
           cat << 'PY_EOF' > entry.py
           from workers import WorkerEntrypoint, Response
           from js import fetch, Headers
@@ -72,13 +79,13 @@ jobs:
                   path = parsed_url.path
                   base_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
 
-                  # ۱. پنل وب داشبورد مدیریتی تاریک
+                  # ۱. پنل وب داشبورد مدیریتی
                   if path in ("/", "/dashboard"):
                       html_content = render_dashboard(self.env, base_url)
                       headers = Headers.new([("Content-Type", "text/html; charset=utf-8")])
                       return Response.new(html_content, headers=headers)
 
-                  # ۲. وب‌سرویس تنظیم خودکار وب‌هوک بله
+                  # ۲. وب‌سرویس تنظیم خودکار وب‌هوک
                   if path == "/api/set-webhook":
                       webhook_url = f"{base_url}/webhook"
                       payload = json.dumps({"url": webhook_url})
@@ -100,7 +107,7 @@ jobs:
                       resp_headers = Headers.new([("Content-Type", "application/json; charset=utf-8")])
                       return Response.new(data, headers=resp_headers)
 
-                  # ۴. دریافت وب‌هوک از بله
+                  # ۴. دریافت آپدیت‌ها و پیام‌ها از بله
                   if path == "/webhook" and request.method == "POST":
                       try:
                           body_text = await request.text()
@@ -121,7 +128,7 @@ jobs:
               if not text or not chat_id:
                   return
 
-              # بررسی امنیتی ادمین
+              # بررسی امنیتی دسترسی ادمین
               if chat_id != str(env.ADMIN_CHAT_ID):
                   await send_bale_message(env, chat_id, "⛔ دسترسی غیرمجاز. شما ادمین این ربات نیستید.")
                   return
@@ -179,10 +186,10 @@ jobs:
                   )
 
                   if gh_res.status == 204:
-                      await send_bale_message(env, chat_id, "✅ **اکشنز با موفقیت روشن شد!**\nپردازش آغاز شد؛ گزارش‌ها و فایل‌ها مستقیماً ارسال خواهند شد.")
+                      await send_bale_message(env, chat_id, "✅ **اکشنز با موفقیت استارت خورد!**\nپردازش آغاز شد؛ گزارش‌ها و فایل‌ها مستقیماً ارسال خواهند شد.")
                   else:
                       err_text = await gh_res.text()
-                      await send_bale_message(env, chat_id, f"❌ **خطا در اتصال به گیت‌هاب (HTTP {gh_res.status}):**\n`{err_text[:200]}`\n💡 توکن GH_PAT در Repository Secrets را بررسی کنید.")
+                      await send_bale_message(env, chat_id, f"❌ **خطا در اتصال به گیت‌هاب (HTTP {gh_res.status}):**\n`{err_text[:200]}`\n💡 لطفاً توکن دسترسی را بررسی کنید.")
 
           async def send_bale_message(env, chat_id, text):
               headers = Headers.new([("Content-Type", "application/json")])

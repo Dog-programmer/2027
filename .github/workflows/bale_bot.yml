@@ -3755,7 +3755,7 @@ jobs:
             }
           fi
 
-      - name: "🚀 اجرای موتور ۳.۰ (بله | کیفیت Ultra-HD + ضدکپچا)"
+      - name: "🚀 اجرای موتور ۳.۰ (بله | کیفیت Ultra-HD + مدیریت چالش)"
         if: steps.pre-auth.outputs.authorized == 'true' && env.SHOULD_RUN_SCREENSHOT == 'true'
         env:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
@@ -3877,68 +3877,14 @@ jobs:
                   if resized and cur is not img:
                       cur.close()
 
-          async def apply_stealth(context):
-              await context.add_init_script("""
-                  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                  window.chrome = { runtime: {}, loadTimes: () => {}, csi: () => {}, app: {} };
-                  Object.defineProperty(navigator, 'languages', { get: () => ['fa-IR', 'fa', 'en-US', 'en'] });
-                  Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
-                  Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
-                  Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64' });
-                  Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0 });
-                  Object.defineProperty(screen, 'availWidth', { get: () => 1920 });
-                  Object.defineProperty(screen, 'availHeight', { get: () => 1080 });
-                  Object.defineProperty(navigator, 'plugins', {
-                      get: () => [
-                          { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer' },
-                          { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai' },
-                          { name: 'Native Client', filename: 'internal-nacl-plugin' }
-                      ]
-                  });
-                  try {
-                      const getContext = HTMLCanvasElement.prototype.getContext;
-                      HTMLCanvasElement.prototype.getContext = function(type, ...args) {
-                          const ctx = getContext.apply(this, [type, ...args]);
-                          if (ctx && type.includes('webgl')) {
-                              try {
-                                  ctx.getParameter = new Proxy(ctx.getParameter, {
-                                      apply(target, self, args) {
-                                          const p = args[0];
-                                          if (p === 37445) return 'Google Inc. (ANGLE)';
-                                          if (p === 37446) return 'ANGLE (Google, Vulkan 1.3)';
-                                          return Reflect.apply(target, self, args);
-                                      }
-                                  });
-                              } catch (_) {}
-                          }
-                          return ctx;
-                      };
-                  } catch (_) {}
-                  try {
-                      const OriginalAudioContext = window.AudioContext || window.webkitAudioContext;
-                      if (OriginalAudioContext) {
-                          const NativeGetChannelData = AudioBuffer.prototype.getChannelData;
-                          AudioBuffer.prototype.getChannelData = function(...args) {
-                              const data = NativeGetChannelData.apply(this, args);
-                              for (let i = 0; i < Math.min(data.length, 32); i++) data[i] += 1e-12;
-                              return data;
-                          };
-                      }
-                  } catch (_) {}
-              """)
-
           async def new_clean_context(browser):
-              ver = browser.version or "134.0.0.0"
-              ua = f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{ver} Safari/537.36"
               ctx = await browser.new_context(
                   color_scheme="light",
                   locale="fa-IR",
                   timezone_id="Asia/Tehran",
-                  user_agent=ua,
                   viewport={"width": DESKTOP_VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT},
                   device_scale_factor=DEVICE_SCALE,
               )
-              await apply_stealth(ctx)
               return ctx
 
           async def is_cf_challenge_page(page) -> bool:
@@ -3972,50 +3918,22 @@ jobs:
               except Exception:
                   return False
 
-          async def solve_turnstile_naturally(page):
-              for frame in page.frames:
-                  if "challenges.cloudflare.com" not in (frame.url or ""):
-                      continue
-                  for selector in ("input[type='checkbox']", "#challenge-stage input", "label"):
-                      try:
-                          locator = frame.locator(selector).first
-                          if not await locator.is_visible(timeout=300):
-                              continue
-                          box = await locator.bounding_box()
-                          if not box:
-                              continue
-                          tx = box["x"] + box["width"] * 0.5
-                          ty = box["y"] + box["height"] * 0.5
-                          sx = 80 + random.randint(0, 80)
-                          sy = 700 + random.randint(-80, 80)
-                          steps = 34
-                          for i in range(1, steps + 1):
-                              t = i / steps
-                              bx = (1-t)**2*sx + 2*(1-t)*t*(sx+(tx-sx)*0.42) + t*t*tx
-                              by = (1-t)**2*sy + 2*(1-t)*t*(sy+(ty-sy)*0.35) + t*t*ty
-                              bx += random.uniform(-1.2, 1.2)
-                              by += random.uniform(-1.2, 1.2)
-                              await page.mouse.move(bx, by)
-                              await page.wait_for_timeout(random.randint(8, 18))
-                          await page.wait_for_timeout(random.randint(350, 900))
-                          await page.mouse.click(tx, ty, delay=random.randint(40, 110))
-                          await page.wait_for_timeout(random.randint(900, 1800))
-                          return True
-                      except Exception:
-                          continue
-              return False
-
-          async def wait_for_cf_if_needed(page):
+          async def wait_for_cf_if_needed(page) -> bool:
               if not await is_cf_challenge_page(page):
-                  return
-              print("   🛡️ صفحه چالش کلودفلر شناسایی شد؛ در حال انتظار برای عبور خودکار...", flush=True)
-              for _ in range(18):
-                  await solve_turnstile_naturally(page)
-                  await page.wait_for_timeout(random.randint(1400, 2300))
+                  return False
+              print("   🛡️ چالش کلودفلر شناسایی شد؛ وضعیت صفحه تا ۳۰ ثانیه بررسی می‌شود.", flush=True)
+              deadline = time.monotonic() + 30
+              try:
+                  await page.wait_for_load_state("networkidle", timeout=15000)
+              except Exception:
+                  pass
+              while time.monotonic() < deadline:
                   if not await is_cf_challenge_page(page):
-                      print("   ✅ عبور موفق از چالش کلودفلر.", flush=True)
-                      return
-              raise RuntimeError("CLOUDFLARE_CHALLENGE_BLOCKED")
+                      print("   ✅ صفحه دیگر در وضعیت چالش نیست.", flush=True)
+                      return False
+                  await page.wait_for_timeout(1000)
+              print("   ⚠️ چالش پابرجاست؛ تصویر وضعیت فعلی ثبت و برای کاربر ارسال می‌شود.", flush=True)
+              return True
 
           async def wait_for_page_ready(page):
               try:
@@ -4023,7 +3941,11 @@ jobs:
               except Exception:
                   pass
               try:
-                  await page.wait_for_load_state("networkidle", timeout=8000)
+                  await page.wait_for_load_state("networkidle", timeout=15000)
+              except Exception:
+                  pass
+              try:
+                  await page.wait_for_selector("main, [role='main']", timeout=10000)
               except Exception:
                   pass
 
@@ -4345,6 +4267,18 @@ jobs:
                   for attempt in range(1, 3):
                       page = await context.new_page()
                       await page.set_viewport_size({"width": DESKTOP_VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT})
+
+                      async def capture_challenge_status():
+                          title = await page.title() or "صفحه پشت چالش امنیتی کلودفلر"
+                          png_bytes = await page.screenshot(full_page=False, type="png", timeout=10000)
+                          with Image.open(BytesIO(png_bytes)) as challenge_img:
+                              rgb_img = challenge_img.convert("RGB")
+                              try:
+                                  jpeg_bytes = encode_high_quality_jpeg(rgb_img)
+                              finally:
+                                  rgb_img.close()
+                          return title, "", jpeg_bytes, True
+
                       try:
                           resp = None
                           try:
@@ -4358,7 +4292,8 @@ jobs:
                           if page.url.startswith("chrome-error://"):
                               raise RuntimeError("صفحه خطای شبکه کروم بارگذاری شد.")
 
-                          await wait_for_cf_if_needed(page)
+                          if await wait_for_cf_if_needed(page):
+                              return await capture_challenge_status()
                           await wait_for_page_ready(page)
 
                           if resp and resp.status >= 400:
@@ -4387,7 +4322,7 @@ jobs:
                           await page.wait_for_timeout(POST_LOAD_WAIT_MS)
 
                           if await is_cf_challenge_page(page):
-                              raise RuntimeError("CLOUDFLARE_CHALLENGE_BLOCKED")
+                              return await capture_challenge_status()
 
                           is_spa_err = await page.evaluate("""
                               () => {
@@ -4419,19 +4354,22 @@ jobs:
                           if not jpeg_bytes:
                               raise RuntimeError("BLANK_WHITE_SCREENSHOT")
 
-                          return title, html_content, jpeg_bytes
+                          return title, html_content, jpeg_bytes, False
 
                       except Exception as e:
                           err_str = rc.mask_secrets(str(e))
                           print(f"⚠️ تلاش {attempt} برای {url} با خطا مواجه شد: {err_str}", flush=True)
                           if any(code in err_str for code in fatal_net_errors) or "صفحه خطای واقعی سرور" in err_str:
-                              return None, "", None
+                              return None, "", None, False
                           if attempt == 1:
                               await asyncio.sleep(3)
                               continue
                           if attempt == 2:
-                              if "CLOUDFLARE_CHALLENGE_BLOCKED" in err_str:
-                                  return None, "", None
+                              if await is_cf_challenge_page(page):
+                                  try:
+                                      return await capture_challenge_status()
+                                  except Exception as screenshot_err:
+                                      print(f"⚠️ ثبت تصویر وضعیت چالش ممکن نشد: {rc.mask_secrets(str(screenshot_err))}", flush=True)
                               if page.url.startswith(("http://", "https://")) and not await is_cf_challenge_page(page):
                                   try:
                                       await page.evaluate("() => window.scrollTo(0, 0)")
@@ -4441,19 +4379,19 @@ jobs:
                                           rgb_fb = fb_img.convert("RGB")
                                           try:
                                               if is_mostly_white_image(rgb_fb, threshold=0.003):
-                                                  return None, "", None
+                                                  return None, "", None, False
                                               jpeg_bytes = encode_high_quality_jpeg(rgb_fb)
                                           finally:
                                               rgb_fb.close()
-                                      return (await page.title() or "صفحه وب"), "", jpeg_bytes
+                                      return (await page.title() or "صفحه وب"), "", jpeg_bytes, False
                                   except Exception:
-                                      return None, "", None
-                              return None, "", None
+                                      return None, "", None, False
+                              return None, "", None, False
                       finally:
                           await page.close()
                           gc.collect()
 
-                  return None, "", None
+                  return None, "", None, False
 
           def extract_clean_article_links(html_src: str, base_url: str):
               soup = BeautifulSoup(html_src, "html.parser")
@@ -4526,7 +4464,8 @@ jobs:
               page_url: str,
               page_title: str,
               item_idx: int,
-              is_sub: bool
+              is_sub: bool,
+              cloudflare_challenge: bool = False
           ) -> tuple[int, int]:
               global CUMULATIVE_DISK_BYTES
               s_info = rc.get_tehran_shamsi_info()
@@ -4534,6 +4473,7 @@ jobs:
               label_url = "لینک مقاله" if is_sub else "لینک صفحه"
               safe_url = rc.safe_display_text(page_url)
               safe_title = rc.safe_display_text(page_title[:140])
+              challenge_notice = "\n⚠️ صفحه پشت چالش امنیتی کلودفلر قرار دارد." if cloudflare_challenge else ""
 
               if len(jpeg_bytes) <= MAX_SINGLE_FILE_BYTES:
                   raw_jpg = out_dir / f"{s_info['stamp']}.jpg"
@@ -4553,6 +4493,7 @@ jobs:
                       f"🔤 پسوند اصلی فایل: `{orig_ext}`\n"
                       f"📦 حجم فایل: {rc.format_bytes(f_size)}\n"
                       f"🕒 تاریخ و ساعت شمسی: {s_info['display']}"
+                      f"{challenge_notice}"
                       f"{rename_hint}"
                   )
                   try:
@@ -4604,6 +4545,7 @@ jobs:
                       f"🔤 پسوند اصلی فایل: `{orig_ext}`\n"
                       f"📦 حجم این پارت: {rc.format_bytes(p_item['size'])}\n"
                       f"🕒 تاریخ و ساعت شمسی: {s_info['display']}"
+                      f"{challenge_notice}"
                       f"{rename_hint}\n"
                       f"📥 همهٔ پارت‌ها را در یک پوشه دانلود کن؛ سپس پارت ۱ را با {archive_name} استخراج کن. "
                       "تصویر کامل با رزولوشن اصلی داخل پوشهٔ تاریخ‌دار قرار دارد."
@@ -4621,7 +4563,6 @@ jobs:
 
           async def launch_google_chrome_async(p):
               launch_args = [
-                  "--disable-blink-features=AutomationControlled",
                   "--no-sandbox",
                   "--disable-dev-shm-usage",
                   "--window-size=1920,1080"
@@ -4651,6 +4592,7 @@ jobs:
                   total_sent_bytes = 0
                   pages_captured = 0
                   failed_pages = []
+                  challenge_pages = []
                   item_counter = 0
 
                   async with async_playwright() as p:
@@ -4683,23 +4625,30 @@ jobs:
                           should_crawl = u_info.get("crawl", False)
                           host_key = normalize_host(urlparse(main_url).netloc)
 
-                          title, html_str, jpeg_bytes = await capture_web_page(context, main_url, domain_locks[host_key])
+                          title, html_str, jpeg_bytes, challenge_detected = await capture_web_page(
+                              context, main_url, domain_locks[host_key]
+                          )
                           if not jpeg_bytes:
                               failed_pages.append(main_url)
                               print(f"   ⏩ رد شدن صفحه ناموفق: {main_url}", flush=True)
                               continue
 
+                          if challenge_detected:
+                              challenge_pages.append(main_url)
                           pages_captured += 1
                           item_counter += 1
                           page_title = title or host_key
                           print(f"📸 [{u_idx}/{len(urls_data)}] ثبت و ارسال مستقیم: {page_title[:45]} ({rc.format_bytes(len(jpeg_bytes))})", flush=True)
 
-                          c_sent, b_sent = stream_deliver_screenshot(work_dir, out_dir, jpeg_bytes, main_url, page_title, item_counter, False)
+                          c_sent, b_sent = stream_deliver_screenshot(
+                              work_dir, out_dir, jpeg_bytes, main_url, page_title, item_counter, False,
+                              cloudflare_challenge=challenge_detected
+                          )
                           del jpeg_bytes
                           total_sent_files += c_sent
                           total_sent_bytes += b_sent
 
-                          if should_crawl and html_str:
+                          if should_crawl and html_str and not challenge_detected:
                               sub_links = extract_clean_article_links(html_str, main_url)
                               print(f"   🔍 خزش فعال: {len(sub_links)} مقاله استخراج شد.", flush=True)
                               for sub_idx, sub_item in enumerate(sub_links, 1):
@@ -4709,16 +4658,23 @@ jobs:
                                   await recycle_if_needed()
                                   await asyncio.sleep(1.5)
 
-                                  sub_title, _, sub_bytes = await capture_web_page(context, sub_item["url"], domain_locks[host_key])
+                                  sub_title, _, sub_bytes, sub_challenge = await capture_web_page(
+                                      context, sub_item["url"], domain_locks[host_key]
+                                  )
                                   if not sub_bytes:
                                       failed_pages.append(sub_item["url"])
                                       continue
+                                  if sub_challenge:
+                                      challenge_pages.append(sub_item["url"])
                                   pages_captured += 1
                                   item_counter += 1
                                   final_sub_title = sub_title or sub_item["title"]
                                   print(f"      📄 مقاله {sub_idx}/{len(sub_links)} ثبت و ارسال شد: {final_sub_title[:38]}", flush=True)
 
-                                  sc, sb = stream_deliver_screenshot(work_dir, out_dir, sub_bytes, sub_item["url"], final_sub_title, item_counter, True)
+                                  sc, sb = stream_deliver_screenshot(
+                                      work_dir, out_dir, sub_bytes, sub_item["url"], final_sub_title,
+                                      item_counter, True, cloudflare_challenge=sub_challenge
+                                  )
                                   del sub_bytes
                                   total_sent_files += sc
                                   total_sent_bytes += sb
@@ -4733,6 +4689,10 @@ jobs:
                   wd_note = "\n⏳ به علت رسیدن به سقف زمانی ۲۶۵ دقیقه، عملیات با تحویل تمام موارد ثبت‌شده متوقف شد." if watchdog_triggered else ""
 
                   short_errs = [f"باز نشدن/کپچا: `{u}`" for u in failed_pages[:5]]
+                  short_errs.extend(
+                      f"⚠️ تصویر وضعیت چالش Cloudflare ارسال شد: `{u}`"
+                      for u in challenge_pages[:5]
+                  )
                   for dp, dr in DISABLED_REASONS.items():
                       short_errs.append(f"پلتفرم {rc.PLATFORM_LABELS.get(dp, dp)} غیرفعال شد (۵×۱۰ث): {dr[:120]}")
 

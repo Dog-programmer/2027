@@ -5,7 +5,7 @@ compatibility_flags = ["python_workers"]
 
 [vars]
 # ۱. توکن اختصاصی ربات بله (دریافت شده از BotFather بله)
-BALE_BOT_TOKEN = "1498200822:TY4NU75Uwtq8VqkkGBichF622WtyJQ1-RzY"
+BALE_BOT_TOKEN = "506489501:iIlpwl9obc0lk8x_A-y9CLo7eTZkxz6Wfjk"
 
 # ۲. شناسه عددی چت شما در بله (فقط اعداد آیدی کاربری شما)
 ADMIN_CHAT_ID = "744546195"

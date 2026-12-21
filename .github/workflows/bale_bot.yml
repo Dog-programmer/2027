@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       manual_command:
-        description: "فرمت: بک-آپ-(لینک)-(txt)-(کانال) | بک-آپ-دانلود-(لینک)-(کانال) | شناسه-چت-بله | شناسه-کانال-بله | تست-بله | تست5 | اکشنز-پاک"
+        description: "فرمت: بک-آپ-(لینک)-(txt)-(کانال) | بک-آپ-دانلود-(لینک)-(کانال) | شناسه-چت-بله | شناسه-کانال-بله | تست-بله | 5-تست | اکشنز-پاک"
         required: true
         type: string
         default: "شناسه-چت-بله"
@@ -1301,7 +1301,7 @@ jobs:
           find_bale_match = re.search(rf"{LEAD}شناسه[\s\-\u200c]*چت[\s\-\u200c]*بله{TRAIL}", norm_text)
           find_bale_channel_match = re.search(rf"{LEAD}شناسه[\s\-\u200c]*کانال[\s\-\u200c]*بله{TRAIL}", norm_text)
           test_bale_match = re.search(rf"{LEAD}تست[\s\-\u200c]*بله{TRAIL}", norm_text)
-          test5_match = re.search(rf"{LEAD}تست5{TRAIL}", norm_text)
+          test5_match = re.search(rf"{LEAD}5[\s\-\u200c]*تست{TRAIL}", norm_text)
           pattern_download = re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*دانلود[\s\-\u200c]*\(", norm_text)
           pattern_backup = re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*\(", norm_text)
 
@@ -1650,7 +1650,7 @@ jobs:
               nonce = f"{int(time.time())}-{os.getpid()}"
 
               for packet_no in range(1, 6):
-                  packet_text = f"تست5 پینگ {packet_no}/5 | شناسه {nonce}"
+                  packet_text = f"5-تست پینگ {packet_no}/5 | شناسه {nonce}"
                   packet_started = time.monotonic()
                   try:
                       response = rc.bale_api_call_urllib(
@@ -1667,14 +1667,14 @@ jobs:
                           successes += 1
                           latencies_ms.append(elapsed_ms)
                           packet_results.append(f"#{packet_no}: موفق ({elapsed_ms:.1f} ms)")
-                          print(f"📡 تست5 پکت {packet_no}/5: پاسخ ACK دریافت شد — {elapsed_ms:.1f} ms", flush=True)
+                          print(f"📡 5-تست پکت {packet_no}/5: پاسخ ACK دریافت شد — {elapsed_ms:.1f} ms", flush=True)
                       else:
                           packet_results.append(f"#{packet_no}: ناموفق (ACK نامعتبر)")
-                          print(f"📡 تست5 پکت {packet_no}/5: ACK نامعتبر", flush=True)
+                          print(f"📡 5-تست پکت {packet_no}/5: ACK نامعتبر", flush=True)
                   except Exception as ex:
                       elapsed_ms = round((time.monotonic() - packet_started) * 1000, 1)
                       packet_results.append(f"#{packet_no}: ناموفق ({elapsed_ms:.1f} ms)")
-                      print(f"📡 تست5 پکت {packet_no}/5: خطا — {rc.mask_secrets(str(ex))}", flush=True)
+                      print(f"📡 5-تست پکت {packet_no}/5: خطا — {rc.mask_secrets(str(ex))}", flush=True)
                   if packet_no < 5:
                       time.sleep(0.15)
 
@@ -1702,7 +1702,7 @@ jobs:
 
               elapsed_total = time.monotonic() - started_ping
               report = (
-                  "🧪 **نتیجه تست5 — سنجش کیفیت ارتباط اکشنز و بله**\n"
+                  "🧪 **نتیجه 5-تست — سنجش کیفیت ارتباط اکشنز و بله**\n"
                   "━━━━━━━━━━━━━━━━━━━━\n"
                   f"📊 **نمره: {score}/100** | وضعیت کیفی: **{quality}**\n"
                   f"✅ نرخ ACK موفق: **{successes}/5** ({success_rate * 100:.0f}٪)\n"
@@ -1727,7 +1727,7 @@ jobs:
                       pace=False
                   )
               except Exception as ex:
-                  print(f"⚠️ ارسال گزارش تست5 به پیوی ناموفق بود: {rc.mask_secrets(str(ex))}", flush=True)
+                  print(f"⚠️ ارسال گزارش 5-تست به پیوی ناموفق بود: {rc.mask_secrets(str(ex))}", flush=True)
               sys.exit(0)
 
           if test_bale_match:
@@ -1822,7 +1822,7 @@ jobs:
                       "• `بک-آپ-(https://example.com)-(txt)`\n"
                       "• `بک-آپ-(https://example.com(کل))-(کانال)`\n"
                       "• `بک-آپ-دانلود-(https://example.com/file.zip)`\n"
-                      "• `شناسه-چت-بله` | `شناسه-کانال-بله` | `تست-بله` | `تست5` | `اکشنز-پاک`"
+                      "• `شناسه-چت-بله` | `شناسه-کانال-بله` | `تست-بله` | `5-تست` | `اکشنز-پاک`"
                   )
                   rc.report_to_targets(hint_msg, rc.get_runner_diagnostics(), is_issue, repo_full, issue_num, gh_token, configured_available_platforms(), creds)
               sys.exit(0)

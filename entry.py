@@ -1,6 +1,6 @@
 """
-Bale Bot 3.0 - Direct High-Speed Relay
-رله مستقیم و بدون تاخیر بله به گیت‌هاب اکشنز
+Bale Bot 3.0 - High-Speed Launcher Relay (Catapult Mode)
+ورکر پرتاب‌کننده موشکی: دریافت دستور -> شلیک به گیت‌هاب -> ارسال رسید تایید
 """
 
 from workers import WorkerEntrypoint, Response, fetch
@@ -27,22 +27,16 @@ class Default(WorkerEntrypoint):
 
         # صفحه ریشه
         if path == "/":
-            return Response(
-                "Bale Bot 3.0 Edge Relay is Active.",
-                headers={"Content-Type": "text/plain; charset=utf-8"},
-            )
+            return Response("Bale Bot Launcher Relay is Active.", headers={"Content-Type": "text/plain; charset=utf-8"})
 
         # پنل مدیریت وب
         if path == panel_prefix:
-            return Response(
-                render_dashboard(self.env, base_url, panel_uuid),
-                headers={"Content-Type": "text/html; charset=utf-8"},
-            )
+            return Response(render_dashboard(self.env, base_url, panel_uuid), headers={"Content-Type": "text/html; charset=utf-8"})
 
-        # تنظیم وب‌هوک
+        # ثبت وب‌هوک ربات ورکر
         if path == f"{panel_prefix}/api/set-webhook":
             if not bale_token:
-                return Response.json({"ok": False, "description": "BALE_BOT_TOKEN موجود نیست."}, status=400)
+                return Response.json({"ok": False, "description": "توکن ربات ورکر تنظیم نشده است."}, status=400)
 
             webhook_target = f"{base_url}/webhook"
             res = await fetch(
@@ -55,30 +49,31 @@ class Default(WorkerEntrypoint):
 
             if data.get("ok") and admin_chat_id:
                 notify = (
-                    "🟢 **وب‌هوک بله بات متصل شد!**\n"
+                    "🚀 **ربات پرتاب‌کننده ورکر با موفقیت متصل شد!**\n"
                     f"🌐 نشانی ورکر:\n`{base_url}`\n\n"
-                    f"🔐 پنل مدیریت:\n{base_url}/{panel_uuid}"
+                    f"🔐 پنل مدیریت:\n{base_url}/{panel_uuid}\n\n"
+                    "از این پس هر دستوری در این چت ارسال کنید، در کسری از ثانیه به گیت‌هاب اکشنز پرتاب می‌شود."
                 )
-                await send_bale_message(self.env, admin_chat_id, notify)
+                await send_launcher_msg(self.env, admin_chat_id, notify)
 
             return Response.json(data)
 
-        # استعلام وضعیت وب‌هوک
+        # استعلام وب‌هوک
         if path == f"{panel_prefix}/api/webhook-info":
             res = await fetch(f"https://tapi.bale.ai/bot{bale_token}/getWebhookInfo")
             data = await res.json()
             return Response.json(data)
 
         # ==============================================================================
-        # 🚀 دریافت پیام از چت بله و پرتاب مستقیم به گیت‌هاب (POST /webhook)
+        # ⚡ دریافت وب‌هوک و پرتاب فوری به گیت‌هاب اکشنز (POST /webhook)
         # ==============================================================================
         if path == "/webhook" and request.method == "POST":
             try:
                 update = await request.json()
                 if isinstance(update, dict):
-                    await process_incoming_update(self.env, update, base_url, panel_uuid)
+                    await handle_catapult(self.env, update, base_url, panel_uuid)
             except Exception as e:
-                print(f"Webhook update error: {e}")
+                print(f"Catapult error: {e}")
 
             return Response("OK", status=200)
 
@@ -86,9 +81,9 @@ class Default(WorkerEntrypoint):
 
 
 # ==============================================================================
-# پردازش مستقیم پیام‌ها بدون معطلی
+# موتور پرتاب (Launcher Logic)
 # ==============================================================================
-async def process_incoming_update(env, update: dict, base_url: str, panel_uuid: str):
+async def handle_catapult(env, update: dict, base_url: str, panel_uuid: str):
     message = update.get("message")
     if not isinstance(message, dict):
         return
@@ -100,7 +95,7 @@ async def process_incoming_update(env, update: dict, base_url: str, panel_uuid: 
     chat_id = str(chat.get("id", "")).strip()
     sender_id = str(sender.get("id", "")).strip()
 
-    # امنیت: فقط به آیدی مشخص‌شده خودتان پاسخ می‌دهد
+    # امنیت چت: فقط ادمین مجاز است
     if not admin_chat_id or (chat_id != admin_chat_id and sender_id != admin_chat_id):
         return
 
@@ -117,53 +112,34 @@ async def process_incoming_update(env, update: dict, base_url: str, panel_uuid: 
     # منوی استارت
     if text in ("/start", "منو", "شروع", "سلام"):
         msg = (
-            "سلام رفیق! 👋 بله بات ۳.۰ آماده به کار است.\n\n"
-            f"📦 **مخزن فعال:** `{repo}`\n"
-            f"🔐 **پنل ورکر:**\n{panel_url}\n\n"
-            "دستورت رو بفرست تا مستقیم به اکشنز بره."
+            "سلام رفیق! 👋 **ربات پرتاب‌کننده ورکر آماده به شلیک است.** 🚀\n\n"
+            f"📦 **مخزن متصل:** `{repo}`\n"
+            f"🔐 **پنل وب:**\n{panel_url}\n\n"
+            "دستور خود را بفرستید تا فوراً به گیت‌هاب ارسال شود (خروجی توسط ربات اصلی تحویل داده می‌شود)."
         )
-        await send_bale_menu(env, chat_id, msg)
+        await send_launcher_menu(env, chat_id, msg)
         return
 
     # راهنماها
     if "اسکرین" in text:
-        help_msg = (
-            "📸 **دستورات اسکرین‌شات:**\n"
-            "• `بک-آپ-(https://example.com)`\n"
-            "• `بک-آپ-(https://example.com(کل))`\n"
-            "• `بک-آپ-(https://example.com)-(txt)-(کانال)`"
-        )
-        await send_bale_message(env, chat_id, help_msg)
+        await send_launcher_msg(env, chat_id, "📸 **فرمت اسکرین‌شات:**\n`بک-آپ-(https://example.com)`\n`بک-آپ-(https://example.com(کل))`")
         return
 
     if "دانلود" in text:
-        help_msg = (
-            "📥 **دستورات دانلودر:**\n"
-            "• `بک-آپ-دانلود-(https://site.com/file.zip)`\n"
-            "• `بک-آپ-دانلود-(https://site.com/video.m3u8)`\n"
-            "• `بک-آپ-دانلود-(https://site.com/file.apk)-(کانال)`"
-        )
-        await send_bale_message(env, chat_id, help_msg)
+        await send_launcher_msg(env, chat_id, "📥 **فرمت دانلودر:**\n`بک-آپ-دانلود-(https://site.com/file.zip)`\n`بک-آپ-دانلود-(https://site.com/video.m3u8)`")
         return
 
     if "لیست" in text or "دستورات" in text:
-        full_help = (
-            "📋 **لیست دستورات:**\n"
-            "• `بک-آپ-(https://example.com)`\n"
-            "• `بک-آپ-دانلود-(https://site.com/file.zip)`\n"
-            "• `5-تست`\n"
-            "• `اکشنز-پاک`"
-        )
-        await send_bale_message(env, chat_id, full_help)
+        await send_launcher_msg(env, chat_id, "📋 **دستورات:**\n• `بک-آپ-(لینک)`\n• `بک-آپ-دانلود-(لینک)`\n• `5-تست`\n• `اکشنز-پاک`")
         return
 
     if "وضعیت" in text:
-        await send_bale_message(env, chat_id, f"🟢 ورکر فعال است.\nپنل:\n{panel_url}")
+        await send_launcher_msg(env, chat_id, f"🟢 ورکر آنلاین است.\nپنل:\n{panel_url}")
         return
 
-    # ترجمه کلیدهای تستی
+    # تطابق دکمه‌های تستی
     dispatch_cmd = text
-    if "5-تست" in text or "پینگ" in text:
+    if "5-تست" in text or "پکت" in text or "پینگ" in text:
         dispatch_cmd = "5-تست"
     elif "اکشنز-پاک" in text or "پاک‌سازی" in text:
         dispatch_cmd = "اکشنز-پاک"
@@ -176,13 +152,12 @@ async def process_incoming_update(env, update: dict, base_url: str, panel_uuid: 
         )
     )
     if not is_valid:
-        await send_bale_message(env, chat_id, "⚠️ دستور تعریف‌نشده است! از منو استفاده کنید.")
+        await send_launcher_msg(env, chat_id, "⚠️ این دستور تعریف نشده است رفیق! از منو استفاده کنید.")
         return
 
-    # ۱. ارسال تاییدیه آنی به چت (زیر ۲۰۰ میلی‌ثانیه)
-    await send_bale_message(env, chat_id, "🚀 **دستور تایید شد!** در حال پرتاب به GitHub Actions...")
-
-    # ۲. شلیک مستقیم به گیت‌هاب اکشنز (بدون اتلاف وقت)
+    # ==============================================================================
+    # 🎯 شلیک مستقیم به گیت‌هاب و ارسال رسید تایید
+    # ==============================================================================
     try:
         gh_res = await fetch(
             f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches",
@@ -190,22 +165,29 @@ async def process_incoming_update(env, update: dict, base_url: str, panel_uuid: 
             headers={
                 "Authorization": f"Bearer {gh_pat}",
                 "Accept": "application/vnd.github+json",
-                "User-Agent": "Bale-Bot-3.0",
+                "User-Agent": "Bale-Bot-Launcher",
                 "Content-Type": "application/json",
             },
             body=json.dumps({"ref": branch, "inputs": {"manual_command": dispatch_cmd}}),
         )
 
+        # اگر با موفقیت دیسپچ شد (کد 204)
         if gh_res.status == 204:
-            await send_bale_message(env, chat_id, "✅ **اکشنز استارت خورد!** منتظر نتیجه باشید.")
+            receipt = (
+                "🎯 **رسید پرتاب ورکر:**\n"
+                f"دستور `{dispatch_cmd[:35]}` با موفقیت به گیت‌هاب اکشنز شلیک شد! ✅\n\n"
+                "⏳ اکنون ربات اصلی خروجی و پاسخ نهایی را به زودی برایتان ارسال خواهد کرد..."
+            )
+            await send_launcher_msg(env, chat_id, receipt)
         else:
             err = await gh_res.text()
-            await send_bale_message(env, chat_id, f"❌ خطا در اتصال گیت‌هاب (کد {gh_res.status}):\n`{err[:150]}`")
+            await send_launcher_msg(env, chat_id, f"❌ خطا در پرتاب به گیت‌هاب (کد {gh_res.status}):\n`{err[:140]}`")
+
     except Exception as e:
-        await send_bale_message(env, chat_id, f"❌ خطای شبکه: {e}")
+        await send_launcher_msg(env, chat_id, f"❌ خطای شبکه ورکر: {e}")
 
 
-async def send_bale_message(env, chat_id: str, text: str):
+async def send_launcher_msg(env, chat_id: str, text: str):
     token = get_var(env, "BALE_BOT_TOKEN")
     try:
         await fetch(
@@ -215,10 +197,10 @@ async def send_bale_message(env, chat_id: str, text: str):
             body=json.dumps({"chat_id": chat_id, "text": text}),
         )
     except Exception as e:
-        print(f"Send message error: {e}")
+        print(f"Bale send error: {e}")
 
 
-async def send_bale_menu(env, chat_id: str, text: str):
+async def send_launcher_menu(env, chat_id: str, text: str):
     token = get_var(env, "BALE_BOT_TOKEN")
     keyboard = {
         "keyboard": [
@@ -236,7 +218,7 @@ async def send_bale_menu(env, chat_id: str, text: str):
             body=json.dumps({"chat_id": chat_id, "text": text, "reply_markup": keyboard}),
         )
     except Exception as e:
-        print(f"Send menu error: {e}")
+        print(f"Bale menu error: {e}")
 
 
 def render_dashboard(env, base_url: str, panel_uuid: str) -> str:
@@ -247,7 +229,7 @@ def render_dashboard(env, base_url: str, panel_uuid: str) -> str:
 <html lang="fa" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <title>پنل مدیریت ورکر</title>
+    <title>پنل پرتاب‌کننده ورکر</title>
     <style>
         body {{ background:#050811; color:#fff; font-family:sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }}
         .card {{ background:#0d1424; border:1px solid #1e293b; padding:2rem; border-radius:20px; width:450px; text-align:center; }}
@@ -257,15 +239,15 @@ def render_dashboard(env, base_url: str, panel_uuid: str) -> str:
 </head>
 <body>
     <div class="card">
-        <h3>🐍 کنترلر ورکر بله بات</h3>
+        <h3>🚀 لانچر بله بات ۳.۰</h3>
         <p style="color:#94a3b8; font-size:13px;">مخزن: {repo} | ادمین: {admin}</p>
-        <button class="btn" onclick="setWh()">🔄 ثبت وب‌هوک در بله</button>
-        <button class="btn" style="background:#1e293b;" onclick="infoWh()">📊 استعلام وضعیت وب‌هوک</button>
-        <pre class="box" id="res">> آماده...</pre>
+        <button class="btn" onclick="setWh()">🔄 اتصال وب‌هوک ربات لانچر</button>
+        <button class="btn" style="background:#1e293b;" onclick="infoWh()">📊 وضعیت وب‌هوک</button>
+        <pre class="box" id="res">> آماده پرتاب...</pre>
     </div>
     <script>
         async function setWh() {{
-            document.getElementById('res').innerText = 'در حال ثبت...';
+            document.getElementById('res').innerText = 'در حال اتصال...';
             const r = await fetch('/{panel_uuid}/api/set-webhook');
             document.getElementById('res').innerText = JSON.stringify(await r.json(), null, 2);
         }}

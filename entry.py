@@ -1,12 +1,14 @@
 """
-Bale Bot 3.0 - Robust & High-Speed Cloudflare Python Relay
-هسته پایدار، پرسرعت، دارای کنترل همزمانی و بدون قطعی
+Bale Bot 3.0 - Resilient & Standard Bale Webhook Relay
+کاملاً منطبق بر مستندات رسمی بله (docs.bale.ai) و ران‌تایم کلودفلر
+بدون قطعی، بدون گیر کردن، همراه با مدیریت صف و پاسخ پایدار
 """
 
 from workers import WorkerEntrypoint, Response, fetch
 import json
 import re
 from urllib.parse import urlparse
+import asyncio
 
 
 def get_var(env, key: str, default: str = "") -> str:
@@ -30,24 +32,24 @@ class Default(WorkerEntrypoint):
         bale_token = get_var(self.env, "BALE_BOT_TOKEN")
         admin_chat_id = get_var(self.env, "ADMIN_CHAT_ID")
 
-        # صفحه ریشه (استتار)
+        # ۱. صفحه استتار ریشه
         if path == "/":
             return Response(
                 render_public_shield(),
                 headers={"Content-Type": "text/html; charset=utf-8"},
             )
 
-        # پنل مدیریت اختصاصی
+        # ۲. داشبورد وب مدیریت
         if path == panel_prefix:
             return Response(
                 render_dashboard(self.env, base_url, panel_uuid),
                 headers={"Content-Type": "text/html; charset=utf-8"},
             )
 
-        # تنظیم وب‌هوک بله + ارسال پیام تایید
+        # ۳. وب‌سرویس تنظیم خودکار وب‌هوک در بله
         if path == f"{panel_prefix}/api/set-webhook":
             if not bale_token:
-                return Response.json({"ok": False, "description": "BALE_BOT_TOKEN یافت نشد."}, status=400)
+                return Response.json({"ok": False, "description": "BALE_BOT_TOKEN موجود نیست."}, status=400)
 
             webhook_target = f"{base_url}/webhook"
             res = await fetch(
@@ -60,39 +62,43 @@ class Default(WorkerEntrypoint):
 
             if data.get("ok") and admin_chat_id:
                 notify = (
-                    "🟢 **وب‌هوک بله بات با موفقیت روی ورکر تنظیم شد!**\n"
+                    "🟢 **وب‌هوک بله بات با موفقیت روی سرور تنظیم و فعال شد!**\n"
                     "━━━━━━━━━━━━━━━━━━━━\n"
                     f"🌐 دامنه ورکر: `{base_url}`\n"
-                    f"🔐 لینک پنل وب:\n{base_url}/{panel_uuid}\n\n"
-                    "✨ آماده دریافت دستورات شما هستم."
+                    f"🔐 لینک پنل اختصاصی:\n{base_url}/{panel_uuid}\n\n"
+                    "✨ آماده دریافت دستورات اسکرین‌شات و دانلود با نهایت پایداری."
                 )
                 await send_bale_message(self.env, admin_chat_id, notify)
 
             return Response.json(data)
 
-        # استعلام وب‌هوک
+        # ۴. وب‌سرویس استعلام وضعیت وب‌هوک
         if path == f"{panel_prefix}/api/webhook-info":
             if not bale_token:
-                return Response.json({"ok": False, "description": "توکن یافت نشد."}, status=400)
+                return Response.json({"ok": False, "description": "BALE_BOT_TOKEN یافت نشد."}, status=400)
             res = await fetch(f"https://tapi.bale.ai/bot{bale_token}/getWebhookInfo")
             data = await res.json()
             return Response.json(data)
 
-        # دریافت پیام‌های وب‌هوک (POST /webhook)
+        # ۵. دریافت وب‌هوک از سرورهای بله (POST /webhook)
+        # طبق docs.bale.ai: پردازش در پس‌زمینه و بازگرداندن فوری 200 جهت جلوگیری از قفل شدن وب‌هوک
         if path == "/webhook" and request.method == "POST":
             try:
                 update = await request.json()
                 if isinstance(update, dict):
-                    await handle_bale_update(self.env, update, base_url, panel_uuid)
+                    # استفاده از waitUntil برای تضمین اتمام پردازش بدون معطل کردن بله
+                    self.ctx.waitUntil(handle_bale_update(self.env, update, base_url, panel_uuid))
             except Exception as ex:
-                print(f"Error handling update: {ex}")
+                print(f"Bale Webhook parsing error: {ex}")
+
+            # پاسخ فوری به سرورهای بله در کمتر از ۵۰ میلی‌ثانیه
             return Response("OK", status=200)
 
         return Response("Not Found", status=404)
 
 
 # ==============================================================================
-# پردازش پایدار پیام‌ها
+# موتور پردازش هوشمند پیام‌ها و مدیریت پاسخ‌ها
 # ==============================================================================
 async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     message = update.get("message")
@@ -106,7 +112,7 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     chat_id = str(chat.get("id", "")).strip()
     sender_id = str(sender.get("id", "")).strip()
 
-    # امنیت چت: فقط و فقط پیام‌های شخص ادمین تایید می‌شود
+    # فیلتر امنیتی: احراز هویت دقیق ادمین بر اساس شناسه چت
     if not admin_chat_id or (chat_id != admin_chat_id and sender_id != admin_chat_id):
         return
 
@@ -121,11 +127,11 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     workflow = get_var(env, "WORKFLOW_FILE", "bale_bot.yml")
     branch = get_var(env, "GIT_BRANCH", "main")
 
-    # ۱. استارت و منو
+    # ۱. منوی استارت و خوش‌آمدگویی
     if text in ("/start", "منو", "شروع", "سلام"):
         welcome = (
             "سلام رفیق! 👋 به ربات همه‌منظوره **بله بات ۳.۰** خوش آمدی 👑\n\n"
-            "🟢 **وضعیت هسته:** آنلاین و پایدار (Python Native)\n"
+            "🟢 **وضعیت هسته ورکر:** آنلاین، پایدار و استاندارد (Python Native)\n"
             f"📦 **مخزن فعال:** `{repo}`\n"
             f"🔐 **داشبورد ورکر:**\n{panel_url}\n\n"
             "دستور مورد نظرت را ارسال کن یا از کلیدهای زیر استفاده کن:"
@@ -193,32 +199,34 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
         await send_bale_message(env, chat_id, status_msg)
         return
 
-    # ۶. شوک ورکر از داخل چت
+    # ۶. شوک ورکر و تازه‌سازی وب‌هوک
     if "شوک" in text:
-        await send_bale_message(env, chat_id, "🔄 در حال شوک و بازنشانی وب‌هوک...")
         wh_url = f"{base_url}/webhook"
         token = get_var(env, "BALE_BOT_TOKEN")
-        res = await fetch(
-            f"https://tapi.bale.ai/bot{token}/setWebhook",
-            method="POST",
-            headers={"Content-Type": "application/json"},
-            body=json.dumps({"url": wh_url}),
-        )
-        d = await res.json()
-        if d.get("ok"):
-            await send_bale_message(env, chat_id, f"✅ وب‌هوک تازه شد!\nلینک پنل:\n{panel_url}")
-        else:
-            await send_bale_message(env, chat_id, f"❌ خطا: {d.get('description')}")
+        try:
+            res = await fetch(
+                f"https://tapi.bale.ai/bot{token}/setWebhook",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"url": wh_url}),
+            )
+            d = await res.json()
+            if d.get("ok"):
+                await send_bale_message(env, chat_id, f"⚡ **وب‌هوک با موفقیت رفرش شد!**\n🔗 آدرس وب‌هوک:\n`{wh_url}`")
+            else:
+                await send_bale_message(env, chat_id, f"❌ خطا در رفرش وب‌هوک: {d.get('description')}")
+        except Exception as e:
+            await send_bale_message(env, chat_id, f"❌ خطای اتصال بله: {e}")
         return
 
-    # تعیین دستور برای ارسال به گیت‌هاب اکشنز
+    # تشخیص دستور ارسالی به موتور گیت‌هاب اکشنز
     dispatch_cmd = text
     if "5-تست" in text or "تست5" in text or "پینگ" in text:
         dispatch_cmd = "5-تست"
     elif "اکشنز-پاک" in text or "پاک‌سازی" in text:
         dispatch_cmd = "اکشنز-پاک"
 
-    # بررسی تطابق با الگوهای مجاز bale_bot.yml
+    # اعتبارسنجی الگوهای دستوری مجاز
     is_valid = bool(
         re.search(
             r"^(بک[\s\-\u200c]*آپ|تست[\s\-\u200c]*5|5[\s\-\u200c]*تست|تست[\s\-\u200c]*بله|اکشنز[\s\-\u200c]*پاک|شناسه[\s\-\u200c]*چت|شناسه[\s\-\u200c]*کانال)",
@@ -229,12 +237,16 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
         await send_bale_message(
             env,
             chat_id,
-            "⚠️ دستور نامشخص است رفیق!\nبرای مشاهده دستورات مجاز، دکمه **«⚡ لیست کامل دستورات»** را لمس کن.",
+            "⚠️ این دستور در سیستم تعریف نشده است.\nبرای دیدن دستورات معتبر، گزینه **«⚡ لیست کامل دستورات»** را انتخاب کنید.",
         )
         return
 
+    if not repo or not gh_pat:
+        await send_bale_message(env, chat_id, "⚠️ تنظیمات GITHUB_REPO یا GITHUB_PAT در ورکر ثبت نشده است.")
+        return
+
     # ==============================================================================
-    # 🛡️ بررسی هوشمند صف اکشنز (جلوگیری از اجرای همزمان و ارسال پیام هشدار)
+    # 🛡️ کنترل هوشمند صف اکشنز (جلوگیری از قفل شدن و درخواست‌های تکراری)
     # ==============================================================================
     if dispatch_cmd != "اکشنز-پاک":
         try:
@@ -254,23 +266,23 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
                     await send_bale_message(
                         env,
                         chat_id,
-                        f"⚠️ **موتور در حال حاضر مشغول اجرای دستور دیگری است!**\n\n"
-                        f"⚙️ اجرای در حال پردازش: شماره **#{run_num}**\n"
-                        "⏳ لطفاً صبر کنید تا کار قبلی تمام شود و دستور تکراری نزنید.\n"
-                        "💡 در صورت نیاز می‌توانید با زدن **«🧹 پاک‌سازی تاریخچه»** صف را ریست کنید.",
+                        f"⏳ **موتور در حال حاضر مشغول است!**\n\n"
+                        f"⚙️ اجرای شماره **#{run_num}** هم‌اکنون در حال پردازش است.\n"
+                        "لطفاً تا اتمام آن صبور باشید و دستور پشت‌سرهم نزنید.\n"
+                        "💡 برای پاک‌کردن صف می‌توانید از دکمه **«🧹 پاک‌سازی تاریخچه»** استفاده کنید.",
                     )
                     return
         except Exception as e:
-            print(f"Check runs error: {e}")
+            print(f"Error checking active runs: {e}")
 
-    # پیام سریع شروع به کاربر
+    # ارسال اعلان شروع پردازش
     await send_bale_message(
         env,
         chat_id,
-        "🚀 **دستور دریافت شد!**\nدر حال روشن کردن موتور GitHub Actions...",
+        "🚀 **دستور تایید شد!**\nدر حال ارسال به GitHub Actions و روشن کردن موتور اصلی...",
     )
 
-    # ارسال به گیت‌هاب اکشنز
+    # راه‌اندازی موتور گیت‌هاب اکشنز
     try:
         gh_res = await fetch(
             f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches",
@@ -288,17 +300,17 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
             await send_bale_message(
                 env,
                 chat_id,
-                "✅ **موتور اکشنز استارت خورد!**\nگزارش و نتیجه کار مستقیم توسط گیت‌هاب به همین چت ارسال خواهد شد.",
+                "✅ **موتور اکشنز با موفقیت روشن شد!**\nنتایج نهایی مستقیماً از طریق اکشنز به پیوی شما ارسال خواهد شد.",
             )
         else:
             err_txt = await gh_res.text()
             await send_bale_message(
                 env,
                 chat_id,
-                f"❌ خطا در استارت اکشنز (HTTP {gh_res.status}):\n`{err_txt[:180]}`",
+                f"❌ خطا در روشن کردن اکشنز (HTTP {gh_res.status}):\n`{err_txt[:180]}`",
             )
     except Exception as e:
-        await send_bale_message(env, chat_id, f"❌ خطای ارتباط با گیت‌هاب: {e}")
+        await send_bale_message(env, chat_id, f"❌ خطای شبکه گیت‌هاب: {e}")
 
 
 async def send_bale_message(env, chat_id: str, text: str):
@@ -351,7 +363,7 @@ def render_public_shield() -> str:
 <body>
     <div class="box">
         <h2>🐍 Bale Bot 3.0 Relay</h2>
-        <p>سرویس ورکر فعال است. برای ورود از لینک اختصاصی UUID استفاده کنید.</p>
+        <p>سرویس ورکر فعال است. برای دسترسی از لینک اختصاصی استفاده نمایید.</p>
     </div>
 </body>
 </html>"""
@@ -403,7 +415,7 @@ def render_dashboard(env, base_url: str, panel_uuid: str) -> str:
                 <span class="badge">v3.0</span>
             </div>
             <div>
-                <span class="pill">● آنلاین و فعال</span>
+                <span class="pill">● آنلاین و پایدار</span>
             </div>
         </div>
 
@@ -440,7 +452,7 @@ def render_dashboard(env, base_url: str, panel_uuid: str) -> str:
         </div>
 
         <div style="font-size:0.78rem; color:var(--muted); margin-bottom:6px;">📋 لاگ زنده بله:</div>
-        <pre class="console" id="logBox">> برای بررسی وضعیت یا ثبت وب‌هوک، کلیک کنید...</pre>
+        <pre class="console" id="logBox">> برای بررسی وضعیت، کلیک کنید...</pre>
     </div>
 
     <script>

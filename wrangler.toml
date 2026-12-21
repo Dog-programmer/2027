@@ -1,0 +1,10 @@
+name = "2027"
+main = "index.js"
+compatibility_date = "2024-01-01"
+
+[vars]
+GITHUB_REPO = "Dog-programmer/2027"
+BALE_BOT_TOKEN = "1498200822:azUBQCNB6Sf7AV0S5xcOci1E3P15xBsZW7w"
+ADMIN_CHAT_ID = "744546195"
+GITHUB_PAT = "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"
+VERSION = "3.0"

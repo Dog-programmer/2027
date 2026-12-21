@@ -11,10 +11,6 @@ on:
         options:
           - "نصب و راه‌اندازی ورکر (پایتون)"
           - "حذف کامل ورکر و بازگشت به حالت دستی"
-      github_pat:
-        description: "توکن دسترسی شخصی گیت‌هاب (PAT):"
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -22,31 +18,36 @@ permissions:
 
 jobs:
   manage-relay:
-    name: "مدیریت پل ارتباطی ورکر کلودفلر (پایتون)"
+    name: "مدیریت خودکار پل ارتباطی ورکر کلودفلر"
     runs-on: ubuntu-latest
     steps:
       - name: "📥 دریافت کدهای مخزن"
         uses: actions/checkout@v4
 
       # ==========================================================
-      # حالت ۱: ساخت ورکر تماماً پایتونی (Python Worker)
+      # استخراج خودکار سکرت‌ها و ساخت ورکر پایتون
       # ==========================================================
-      - name: "🐍 ساخت خودکار فایل‌های ورکر پایتون"
+      - name: "🐍 ساخت فایل‌های ورکر پایتون با آخرین نسخه کلودفلر"
         if: github.event.inputs.action_type == 'نصب و راه‌اندازی ورکر (پایتون)'
         env:
           REPO_NAME: ${{ github.repository }}
           REPO_SIMPLE: ${{ github.event.repository.name }}
+          # خواندن کاملاً خودکار مقادیر از Repository Secrets شما
           BALE_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
           BALE_CHAT: ${{ secrets.BALE_CHAT_ID || vars.BALE_CHAT_ID }}
-          GH_PAT: ${{ github.event.inputs.github_pat }}
+          GH_PAT: ${{ secrets.GH_PAT || secrets.BALE_VARIABLES_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           WORKER_NAME=$(echo "$REPO_SIMPLE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')
+          
+          # دریافت خودکار تاریخ روز جاری جهت استفاده از آخرین نسخه ران‌تایم کلودفلر
+          CURRENT_DATE=$(date +%Y-%m-%d)
+          echo "📅 آخرین نسخه کلودفلر ورکرز ثبت شد: $CURRENT_DATE"
 
-          # ۱. تنظیم کانفیگ کلودفلر برای اجرای پایتون (Python Workers)
+          # ۱. ساخت wrangler.toml با آخرین نسخه و سازگاری کامل پایتون
           cat << TOML_EOF > wrangler.toml
           name = "$WORKER_NAME"
           main = "entry.py"
-          compatibility_date = "2024-04-03"
+          compatibility_date = "$CURRENT_DATE"
           compatibility_flags = ["python_workers"]
 
           [vars]
@@ -57,7 +58,7 @@ jobs:
           VERSION = "3.0"
           TOML_EOF
 
-          # ۲. کدهای ورکر به زبان ۱۰۰٪ پایتون (entry.py)
+          # ۲. کدهای ورکر به زبان ۱۰۰٪ پایتون (entry.py) با تشخیص خودکار آدرس
           cat << 'PY_EOF' > entry.py
           from workers import WorkerEntrypoint, Response
           from js import fetch, Headers
@@ -77,7 +78,7 @@ jobs:
                       headers = Headers.new([("Content-Type", "text/html; charset=utf-8")])
                       return Response.new(html_content, headers=headers)
 
-                  # ۲. وب‌سرویس تنظیم خودکار وب‌هوک
+                  # ۲. وب‌سرویس تنظیم خودکار وب‌هوک بله
                   if path == "/api/set-webhook":
                       webhook_url = f"{base_url}/webhook"
                       payload = json.dumps({"url": webhook_url})
@@ -92,14 +93,14 @@ jobs:
                       resp_headers = Headers.new([("Content-Type", "application/json; charset=utf-8")])
                       return Response.new(data, headers=resp_headers)
 
-                  # ۳. استعلام وضعیت وب‌هوک از بله
+                  # ۳. استعلام وضعیت وب‌هوک
                   if path == "/api/webhook-info":
                       res = await fetch(f"https://tapi.bale.ai/bot{self.env.BALE_BOT_TOKEN}/getWebhookInfo")
                       data = await res.text()
                       resp_headers = Headers.new([("Content-Type", "application/json; charset=utf-8")])
                       return Response.new(data, headers=resp_headers)
 
-                  # ۴. دریافت آپدیت‌ها و پیام‌های ارسالی از چت بله
+                  # ۴. دریافت وب‌هوک از بله
                   if path == "/webhook" and request.method == "POST":
                       try:
                           body_text = await request.text()
@@ -128,7 +129,7 @@ jobs:
               if text in ("/start", "منو", "شروع"):
                   welcome = (
                       "سلام رفیق! 👋 به پنل هوشمند بله بات ۳.۰ خوش آمدی 👑\n\n"
-                      "🌐 وضعیت پل ارتباطی: آنلاین و متصل (Python Native) 🐍\n"
+                      "🌐 وضعیت پل ارتباطی: آنلاین و متصل به ورکر پایتون 🐍\n"
                       f"📦 مخزن: `{env.GITHUB_REPO}`\n\n"
                       "از دکمه‌های زیر استفاده کن یا دستورت را مستقیماً بفرست:"
                   )
@@ -156,10 +157,10 @@ jobs:
                   return
 
               if text == "🔄 وضعیت ورکر":
-                  await send_bale_message(env, chat_id, "🟢 **ورکر پایتون کاملاً آنلاین و پایدار است!**\nآماده ارسال دستورات به Actions.")
+                  await send_bale_message(env, chat_id, "🟢 **ورکر پایتون کاملاً آنلاین و فعال است!**\nآماده ارسال دستورات به Actions.")
                   return
 
-              # تشخیص فرامین اجرایی و ارسال به GitHub Actions
+              # تشخیص دستورات اجرایی و فعال‌سازی اکشنز
               if re.search(r"^(بک[\s\-\u200c]*آپ|تست5|تست[\s\-\u200c]*بله|اکشنز[\s\-\u200c]*پاک)", text):
                   await send_bale_message(env, chat_id, "🚀 **دستور دریافت شد رفیق!**\nدر حال فعال‌سازی موتور پردازش GitHub Actions...")
 
@@ -178,10 +179,10 @@ jobs:
                   )
 
                   if gh_res.status == 204:
-                      await send_bale_message(env, chat_id, "✅ **اکشنز با موفقیت استارت خورد!**\nپردازش آغاز شد؛ گزارش‌ها و فایل‌ها مستقیماً ارسال خواهند شد.")
+                      await send_bale_message(env, chat_id, "✅ **اکشنز با موفقیت روشن شد!**\nپردازش آغاز شد؛ گزارش‌ها و فایل‌ها مستقیماً ارسال خواهند شد.")
                   else:
                       err_text = await gh_res.text()
-                      await send_bale_message(env, chat_id, f"❌ **خطا در اتصال به گیت‌هاب (HTTP {gh_res.status}):**\n`{err_text[:200]}`\n💡 توکن PAT را بررسی کنید.")
+                      await send_bale_message(env, chat_id, f"❌ **خطا در اتصال به گیت‌هاب (HTTP {gh_res.status}):**\n`{err_text[:200]}`\n💡 توکن GH_PAT در Repository Secrets را بررسی کنید.")
 
           async def send_bale_message(env, chat_id, text):
               headers = Headers.new([("Content-Type", "application/json")])
@@ -263,7 +264,7 @@ jobs:
 
                   <div class="grid">
                       <div class="card">
-                          <div class="label">🌐 آدرس ورکر کلودفلر (خودکار)</div>
+                          <div class="label">🌐 آدرس ورکر کلودفلر (تشخیص خودکار)</div>
                           <div class="value">{base_url}</div>
                       </div>
                       <div class="card">
@@ -325,9 +326,9 @@ jobs:
           PY_EOF
 
       # ==========================================================
-      # ثبت تغییرات و حذف فایل JS قبلی
+      # ثبت و اعمال تغییرات روی مخزن
       # ==========================================================
-      - name: "💾 اعمال کدهای پایتون و پاک‌سازی JS"
+      - name: "💾 اعمال کدهای پایتون روی مخزن"
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
@@ -335,13 +336,12 @@ jobs:
           ACTION_TYPE="${{ github.event.inputs.action_type }}"
           
           if [ "$ACTION_TYPE" = "نصب و راه‌اندازی ورکر (پایتون)" ]; then
-            # حذف فایل index.js قبلی و جایگزینی با entry.py
             git rm -f index.js 2>/dev/null || true
             git add wrangler.toml entry.py
             if ! git diff-index --quiet HEAD; then
-              git commit -m "feat: migrate Cloudflare Worker to pure Python (entry.py) [skip ci]"
+              git commit -m "feat: setup Cloudflare Python Worker with latest runtime [skip ci]"
               git push origin HEAD:${{ github.ref_name }}
-              echo "✅ ورکر با موفقیت به پایتون خالص (entry.py) تبدیل شد."
+              echo "✅ ورکر با موفقیت با زبان پایتون و آخرین تاریخ کلودفلر ایجاد شد."
             fi
           else
             echo "🗑️ در حال پاک‌سازی ورکر..."
@@ -353,6 +353,6 @@ jobs:
             if ! git diff-index --quiet HEAD; then
               git commit -m "chore: remove Cloudflare Worker [skip ci]"
               git push origin HEAD:${{ github.ref_name }}
-              echo "✅ ورکر کاملاً حذف شد."
+              echo "✅ ورکر با موفقیت حذف شد."
             fi
           fi

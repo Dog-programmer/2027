@@ -1,0 +1,5 @@
+name = "2027"
+main = "entry.py"
+compatibility_date = "2026-12-21"
+compatibility_flags = ["python_workers"]
+keep_vars = true

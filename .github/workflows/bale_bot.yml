@@ -3921,17 +3921,28 @@ jobs:
           async def wait_for_cf_if_needed(page) -> bool:
               if not await is_cf_challenge_page(page):
                   return False
-              print("   🛡️ چالش کلودفلر شناسایی شد؛ وضعیت صفحه تا ۳۰ ثانیه بررسی می‌شود.", flush=True)
-              deadline = time.monotonic() + 30
+              print("   🛡️ چالش کلودفلر شناسایی شد؛ حداکثر ۱۵ ثانیه برای تغییر وضعیت صفحه انتظار می‌رود.", flush=True)
               try:
-                  await page.wait_for_load_state("networkidle", timeout=15000)
+                  await page.wait_for_function(
+                      """() => {
+                          const title = (document.title || '').toLowerCase();
+                          const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
+                          return !(
+                              title.includes('just a moment') ||
+                              title.includes('attention required') ||
+                              bodyText.includes('در حال انجام تایید امنیتی') ||
+                              bodyText.includes('تایید کنید که ربات نیستید') ||
+                              bodyText.includes('checking if the site connection is secure') ||
+                              bodyText.includes('verify you are human')
+                          );
+                      }""",
+                      timeout=15000
+                  )
               except Exception:
                   pass
-              while time.monotonic() < deadline:
-                  if not await is_cf_challenge_page(page):
-                      print("   ✅ صفحه دیگر در وضعیت چالش نیست.", flush=True)
-                      return False
-                  await page.wait_for_timeout(1000)
+              if not await is_cf_challenge_page(page):
+                  print("   ✅ صفحه دیگر در وضعیت چالش نیست.", flush=True)
+                  return False
               print("   ⚠️ چالش پابرجاست؛ تصویر وضعیت فعلی ثبت و برای کاربر ارسال می‌شود.", flush=True)
               return True
 

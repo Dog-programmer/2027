@@ -1,6 +1,6 @@
 """
-Bale Bot 3.0 - High-Speed Cloudflare Python Relay
-هسته پرسرعت، ضداسپم، دارای سیستم بررسی صف اکشنز و احیای زنده وب‌هوک
+Bale Bot 3.0 - Robust & High-Speed Cloudflare Python Relay
+هسته پایدار، پرسرعت، دارای کنترل همزمانی و بدون قطعی
 """
 
 from workers import WorkerEntrypoint, Response, fetch
@@ -14,11 +14,9 @@ def get_var(env, key: str, default: str = "") -> str:
     return str(val).strip() if val is not None else default
 
 
-def normalize_cmd(text: str) -> str:
-    """حذف کاراکترهای مخفی جهت تطابق پایدار در شبکه ملی و بله"""
+def clean_str(text: str) -> str:
     cleaned = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", str(text or ""))
-    cleaned = cleaned.replace("\xa0", " ").strip()
-    return cleaned
+    return cleaned.replace("\xa0", " ").strip()
 
 
 class Default(WorkerEntrypoint):
@@ -32,24 +30,24 @@ class Default(WorkerEntrypoint):
         bale_token = get_var(self.env, "BALE_BOT_TOKEN")
         admin_chat_id = get_var(self.env, "ADMIN_CHAT_ID")
 
-        # ۱. محافظت از ریشه ورکر
+        # صفحه ریشه (استتار)
         if path == "/":
             return Response(
                 render_public_shield(),
                 headers={"Content-Type": "text/html; charset=utf-8"},
             )
 
-        # ۲. داشبورد مدیریت وب اختصاصی
+        # پنل مدیریت اختصاصی
         if path == panel_prefix:
             return Response(
                 render_dashboard(self.env, base_url, panel_uuid),
                 headers={"Content-Type": "text/html; charset=utf-8"},
             )
 
-        # ۳. API تنظیم وب‌هوک
+        # تنظیم وب‌هوک بله + ارسال پیام تایید
         if path == f"{panel_prefix}/api/set-webhook":
             if not bale_token:
-                return Response.json({"ok": False, "description": "توکن ربات تنظیم نشده است."}, status=400)
+                return Response.json({"ok": False, "description": "BALE_BOT_TOKEN یافت نشد."}, status=400)
 
             webhook_target = f"{base_url}/webhook"
             res = await fetch(
@@ -58,26 +56,21 @@ class Default(WorkerEntrypoint):
                 headers={"Content-Type": "application/json"},
                 body=json.dumps({"url": webhook_target}),
             )
-            set_data = await res.json()
+            data = await res.json()
 
-            if set_data.get("ok") and admin_chat_id:
+            if data.get("ok") and admin_chat_id:
                 notify = (
-                    "⚡ **وب‌هوک بله بات با موفقیت بازنشانی و متصل شد!**\n"
+                    "🟢 **وب‌هوک بله بات با موفقیت روی ورکر تنظیم شد!**\n"
                     "━━━━━━━━━━━━━━━━━━━━\n"
-                    f"🌐 نشانی ورکر: `{base_url}`\n"
-                    f"🔐 لینک ورود به پنل:\n{base_url}/{panel_uuid}\n\n"
-                    "آماده دریافت تمام دستورات تصویربرداری و دانلود هستم."
+                    f"🌐 دامنه ورکر: `{base_url}`\n"
+                    f"🔐 لینک پنل وب:\n{base_url}/{panel_uuid}\n\n"
+                    "✨ آماده دریافت دستورات شما هستم."
                 )
-                await fetch(
-                    f"https://tapi.bale.ai/bot{bale_token}/sendMessage",
-                    method="POST",
-                    headers={"Content-Type": "application/json"},
-                    body=json.dumps({"chat_id": admin_chat_id, "text": notify}),
-                )
+                await send_bale_message(self.env, admin_chat_id, notify)
 
-            return Response.json(set_data)
+            return Response.json(data)
 
-        # ۴. API استعلام اطلاعات وب‌هوک
+        # استعلام وب‌هوک
         if path == f"{panel_prefix}/api/webhook-info":
             if not bale_token:
                 return Response.json({"ok": False, "description": "توکن یافت نشد."}, status=400)
@@ -85,30 +78,21 @@ class Default(WorkerEntrypoint):
             data = await res.json()
             return Response.json(data)
 
-        # ۵. API قطع وب‌هوک
-        if path == f"{panel_prefix}/api/delete-webhook":
-            if not bale_token:
-                return Response.json({"ok": False, "description": "توکن یافت نشد."}, status=400)
-            res = await fetch(f"https://tapi.bale.ai/bot{bale_token}/deleteWebhook", method="POST")
-            data = await res.json()
-            return Response.json(data)
-
-        # ۶. دریافت وب‌هوک پیام‌ها (POST /webhook)
+        # دریافت پیام‌های وب‌هوک (POST /webhook)
         if path == "/webhook" and request.method == "POST":
             try:
                 update = await request.json()
                 if isinstance(update, dict):
                     await handle_bale_update(self.env, update, base_url, panel_uuid)
             except Exception as ex:
-                print(f"Webhook update processing error: {ex}")
-            # بازگرداندن فوری پاسخ ۲۰۰ جهت عدم تاخیر در سرورهای بله
+                print(f"Error handling update: {ex}")
             return Response("OK", status=200)
 
         return Response("Not Found", status=404)
 
 
 # ==============================================================================
-# پردازش پیام‌های دریافتی از بله
+# پردازش پایدار پیام‌ها
 # ==============================================================================
 async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     message = update.get("message")
@@ -118,15 +102,11 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     chat = message.get("chat") or {}
     sender = message.get("from") or {}
 
-    # امنیت چت: فقط چت خصوصی مجاز است
-    if chat.get("type") != "private":
-        return
-
     admin_chat_id = get_var(env, "ADMIN_CHAT_ID")
     chat_id = str(chat.get("id", "")).strip()
     sender_id = str(sender.get("id", "")).strip()
 
-    # امنیت کامل: اگر ادمین نباشد، هیچ واکنشی نشان داده نمی‌شود
+    # امنیت چت: فقط و فقط پیام‌های شخص ادمین تایید می‌شود
     if not admin_chat_id or (chat_id != admin_chat_id and sender_id != admin_chat_id):
         return
 
@@ -134,57 +114,52 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
     if not raw_text:
         return
 
-    text = normalize_cmd(raw_text)
-    bale_token = get_var(env, "BALE_BOT_TOKEN")
+    text = clean_str(raw_text)
     panel_url = f"{base_url}/{panel_uuid}"
     repo = get_var(env, "GITHUB_REPO")
     gh_pat = get_var(env, "GITHUB_PAT")
     workflow = get_var(env, "WORKFLOW_FILE", "bale_bot.yml")
     branch = get_var(env, "GIT_BRANCH", "main")
 
-    # منوی شروع و استارت
+    # ۱. استارت و منو
     if text in ("/start", "منو", "شروع", "سلام"):
         welcome = (
             "سلام رفیق! 👋 به ربات همه‌منظوره **بله بات ۳.۰** خوش آمدی 👑\n\n"
-            "🟢 **وضعیت هسته ورکر:** آنلاین، پرسرعت و پایدار (Python Native)\n"
+            "🟢 **وضعیت هسته:** آنلاین و پایدار (Python Native)\n"
             f"📦 **مخزن فعال:** `{repo}`\n"
             f"🔐 **داشبورد ورکر:**\n{panel_url}\n\n"
-            "از کلیدهای زیر استفاده کن یا دستورت را مستقیماً بفرست:"
+            "دستور مورد نظرت را ارسال کن یا از کلیدهای زیر استفاده کن:"
         )
         await send_bale_menu(env, chat_id, welcome)
         return
 
-    # راهنمای اسکرین‌شات (با تطابق هوشمند متن)
-    if "راهنمای اسکرین" in text or "اسکرین شات" in text or "اسکرین‌شات" in text:
+    # ۲. راهنمای اسکرین‌شات
+    if "اسکرین" in text:
         help_msg = (
-            "📸 **راهنمای جامع تصویربرداری از وب (موتور ۳.۰):**\n"
+            "📸 **راهنمای جامع تصویربرداری (موتور ۳.۰):**\n"
             "────────────────────\n"
             "• **اسکرین‌شات استاندارد تمام‌صفحه:**\n"
             "`بک-آپ-(https://example.com)`\n\n"
-            "• **خزش هوشمند و تصویربرداری از تمام مقالات:**\n"
+            "• **خزش هوشمند تمام مقالات:**\n"
             "`بک-آپ-(https://example.com(کل))`\n\n"
-            "• **تغییر پسوند خروجی (جهت عبور از محدودیت):**\n"
+            "• **تغییر پسوند خروجی:**\n"
             "`بک-آپ-(https://example.com)-(txt)`\n\n"
-            "• **ارسال مستقیم به کانال بله:**\n"
-            "`بک-آپ-(https://example.com)-(کانال)`\n\n"
-            "• **ترکیب پسوند و ارسال به کانال:**\n"
-            "`بک-آپ-(https://example.com)-(txt)-(کانال)`"
+            "• **ارسال مستقیم به کانال:**\n"
+            "`بک-آپ-(https://example.com)-(کانال)`"
         )
         await send_bale_message(env, chat_id, help_msg)
         return
 
-    # راهنمای دانلودر
-    if "راهنمای دانلود" in text or "دانلودر" in text:
+    # ۳. راهنمای دانلودر
+    if "دانلود" in text:
         help_msg = (
             "📥 **راهنمای جامع دانلود فایل و استریم (موتور ۳.۰):**\n"
             "────────────────────\n"
-            "• **دانلود مستقیم فایل‌های حجیم (تا ۵۰ گیگابایت با پارت‌های ۴۰ مگابایتی):**\n"
+            "• **دانلود فایل معمولی (تا ۵۰ گیگ با پارت‌های ۴۰ مگابایتی):**\n"
             "`بک-آپ-دانلود-(https://site.com/file.zip)`\n\n"
-            "• **دانلود هوشمند لایوها و استریم‌های ویدیویی (m3u8):**\n"
+            "• **دانلود مستقیم استریم‌های ویدیویی (m3u8):**\n"
             "`بک-آپ-دانلود-(https://site.com/video.m3u8)`\n\n"
-            "• **دانلود چند فایل همزمان (حداکثر ۱۰ لینک با فاصله):**\n"
-            "`بک-آپ-دانلود-(https://a.com/1.zip https://b.com/2.mp4)`\n\n"
-            "• **دانلود و ارسال مستقیم به کانال بله:**\n"
+            "• **دانلود و ارسال به کانال بله:**\n"
             "`بک-آپ-دانلود-(https://site.com/file.apk)-(کانال)`\n\n"
             "• **تغییر پسوند پارت‌ها جهت عدم بلاک فایل:**\n"
             "`بک-آپ-دانلود-(https://site.com/file.zip)-(txt)`"
@@ -192,32 +167,25 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
         await send_bale_message(env, chat_id, help_msg)
         return
 
-    # لیست کامل دستورات
-    if "لیست کامل" in text or "دستورات" in text:
+    # ۴. لیست دستورات
+    if "دستورات" in text or "لیست" in text:
         full_help = (
             "📋 **فهرست کامل دستورات قابل کپی:**\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "🔹 **تصویربرداری:**\n"
             "• `بک-آپ-(https://example.com)`\n"
             "• `بک-آپ-(https://example.com(کل))`\n"
-            "• `بک-آپ-(https://example.com)-(txt)-(کانال)`\n\n"
-            "🔹 **دانلودر:**\n"
             "• `بک-آپ-دانلود-(https://site.com/file.zip)`\n"
             "• `بک-آپ-دانلود-(https://site.com/video.m3u8)`\n"
-            "• `بک-آپ-دانلود-(https://site.com/file.mp4)-(کانال)`\n\n"
-            "🔹 **ابزارهای مدیریتی:**\n"
             "• `5-تست` : سنجش تاخیر و پایداری شبکه با ۵ پکت\n"
-            "• `اکشنز-پاک` : پاک‌سازی اجراهای قبلی اکشنز\n"
-            "• `شناسه-چت-بله` | `شناسه-کانال-بله`\n"
-            "• `شوک-ورکر` : بازنشانی مجدد وب‌هوک از داخل چت"
+            "• `اکشنز-پاک` : پاک‌سازی اجراهای قبلی اکشنز"
         )
         await send_bale_message(env, chat_id, full_help)
         return
 
-    # وضعیت ورکر و وب‌هوک
-    if "وضعیت ورکر" in text or text == "وضعیت":
+    # ۵. وضعیت ورکر
+    if "وضعیت" in text:
         status_msg = (
-            "🟢 **ورکر پایتونی کلودفلر کاملاً آنلاین و فعال است!**\n\n"
+            "🟢 **ورکر کلودفلر کاملاً آنلاین و متصل است!**\n\n"
             f"🌐 دامنه ورکر: `{base_url}`\n"
             f"📦 مخزن اجرایی: `{repo}`\n"
             f"🔐 پنل مدیریت اختصاصی:\n{panel_url}"
@@ -225,123 +193,125 @@ async def handle_bale_update(env, update: dict, base_url: str, panel_uuid: str):
         await send_bale_message(env, chat_id, status_msg)
         return
 
-    # شوک ورکر و تنظیم مجدد وب‌هوک از داخل چت بله
-    if "شوک" in text or "تنظیم مجدد وب‌هوک" in text or text == "شوک-ورکر":
-        await send_bale_message(env, chat_id, "🔄 در حال شوک و بازنشانی مجدد وب‌هوک ورکر در بله...")
+    # ۶. شوک ورکر از داخل چت
+    if "شوک" in text:
+        await send_bale_message(env, chat_id, "🔄 در حال شوک و بازنشانی وب‌هوک...")
         wh_url = f"{base_url}/webhook"
-        set_res = await fetch(
-            f"https://tapi.bale.ai/bot{bale_token}/setWebhook",
+        token = get_var(env, "BALE_BOT_TOKEN")
+        res = await fetch(
+            f"https://tapi.bale.ai/bot{token}/setWebhook",
             method="POST",
             headers={"Content-Type": "application/json"},
             body=json.dumps({"url": wh_url}),
         )
-        wh_data = await set_res.json()
-        if wh_data.get("ok"):
-            await send_bale_message(
-                env,
-                chat_id,
-                f"✅ **شوک موفقیت‌آمیز بود!**\nوب‌هوک با نشانی زیر بازنشانی شد:\n`{wh_url}`\n\nلینک داشبورد:\n{panel_url}",
-            )
+        d = await res.json()
+        if d.get("ok"):
+            await send_bale_message(env, chat_id, f"✅ وب‌هوک تازه شد!\nلینک پنل:\n{panel_url}")
         else:
-            await send_bale_message(env, chat_id, f"❌ خطا در ثبت وب‌هوک: {wh_data.get('description')}")
+            await send_bale_message(env, chat_id, f"❌ خطا: {d.get('description')}")
         return
 
-    # استخراج دستور نهایی
+    # تعیین دستور برای ارسال به گیت‌هاب اکشنز
     dispatch_cmd = text
-    if "5-تست" in text or "پکت" in text or "پینگ" in text:
+    if "5-تست" in text or "تست5" in text or "پینگ" in text:
         dispatch_cmd = "5-تست"
     elif "اکشنز-پاک" in text or "پاک‌سازی" in text:
         dispatch_cmd = "اکشنز-پاک"
 
-    # بررسی تطابق با الگوهای مجاز موتور bale_bot.yml
-    is_valid_command = bool(
+    # بررسی تطابق با الگوهای مجاز bale_bot.yml
+    is_valid = bool(
         re.search(
             r"^(بک[\s\-\u200c]*آپ|تست[\s\-\u200c]*5|5[\s\-\u200c]*تست|تست[\s\-\u200c]*بله|اکشنز[\s\-\u200c]*پاک|شناسه[\s\-\u200c]*چت|شناسه[\s\-\u200c]*کانال)",
             dispatch_cmd,
         )
     )
-    if not is_valid_command:
+    if not is_valid:
         await send_bale_message(
             env,
             chat_id,
-            "⚠️ رفیق، این دستور در سیستم تعریف نشده است.\nبرای دیدن دستورات مجاز کلید **«⚡ لیست کامل دستورات»** را لمس کن.",
+            "⚠️ دستور نامشخص است رفیق!\nبرای مشاهده دستورات مجاز، دکمه **«⚡ لیست کامل دستورات»** را لمس کن.",
         )
         return
 
-    if not repo or not gh_pat:
-        await send_bale_message(env, chat_id, "⚠️ تنظیمات GITHUB_REPO یا GITHUB_PAT در کلودفلر موجود نیست.")
-        return
-
     # ==============================================================================
-    # 🛡️ بررسی وضعیت صف اکشنز قبل از ارسال (جلوگیری قطعی از اجرای همزمان و ارور Pending)
+    # 🛡️ بررسی هوشمند صف اکشنز (جلوگیری از اجرای همزمان و ارسال پیام هشدار)
     # ==============================================================================
     if dispatch_cmd != "اکشنز-پاک":
-        check_res = await fetch(
-            f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?status=in_progress",
+        try:
+            check_res = await fetch(
+                f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?status=in_progress",
+                headers={
+                    "Authorization": f"Bearer {gh_pat}",
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "Bale-Bot-3.0-Python-Relay",
+                },
+            )
+            if check_res.status == 200:
+                check_data = await check_res.json()
+                active_runs = check_data.get("workflow_runs", [])
+                if active_runs:
+                    run_num = active_runs[0].get("run_number")
+                    await send_bale_message(
+                        env,
+                        chat_id,
+                        f"⚠️ **موتور در حال حاضر مشغول اجرای دستور دیگری است!**\n\n"
+                        f"⚙️ اجرای در حال پردازش: شماره **#{run_num}**\n"
+                        "⏳ لطفاً صبر کنید تا کار قبلی تمام شود و دستور تکراری نزنید.\n"
+                        "💡 در صورت نیاز می‌توانید با زدن **«🧹 پاک‌سازی تاریخچه»** صف را ریست کنید.",
+                    )
+                    return
+        except Exception as e:
+            print(f"Check runs error: {e}")
+
+    # پیام سریع شروع به کاربر
+    await send_bale_message(
+        env,
+        chat_id,
+        "🚀 **دستور دریافت شد!**\nدر حال روشن کردن موتور GitHub Actions...",
+    )
+
+    # ارسال به گیت‌هاب اکشنز
+    try:
+        gh_res = await fetch(
+            f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches",
+            method="POST",
             headers={
                 "Authorization": f"Bearer {gh_pat}",
                 "Accept": "application/vnd.github+json",
                 "User-Agent": "Bale-Bot-3.0-Python-Relay",
+                "Content-Type": "application/json",
             },
+            body=json.dumps({"ref": branch, "inputs": {"manual_command": dispatch_cmd}}),
         )
-        if check_res.status == 200:
-            check_data = await check_res.json()
-            runs = check_data.get("workflow_runs", [])
-            if runs:
-                run_num = runs[0].get("run_number")
-                await send_bale_message(
-                    env,
-                    chat_id,
-                    f"⚠️ **موتور در حال حاضر مشغول اجرای دستور دیگری است!**\n\n"
-                    f"⚙️ اجرای فعال: شماره **#{run_num}**\n"
-                    "⏳ برای جلوگیری از تداخل و مصرف بی‌رویه منابع، لطفاً تا پایان کار این اجرا صبور باشید.\n"
-                    "💡 همچنین در صورت نیاز با زدن **«🧹 پاک‌سازی تاریخچه (اکشنز-پاک)»** می‌توانید صف را آزاد کنید.",
-                )
-                return
 
-    # ارسال پیام اطلاع‌رسانی
-    await send_bale_message(
-        env,
-        chat_id,
-        "🚀 **دستور تایید شد!**\nدر حال ارسال به GitHub Actions و روشن کردن موتور پردازش...",
-    )
-
-    # فراخوانی API گیت‌هاب
-    gh_res = await fetch(
-        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches",
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {gh_pat}",
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "Bale-Bot-3.0-Python-Relay",
-            "Content-Type": "application/json",
-        },
-        body=json.dumps({"ref": branch, "inputs": {"manual_command": dispatch_cmd}}),
-    )
-
-    if gh_res.status == 204:
-        await send_bale_message(
-            env,
-            chat_id,
-            "✅ **موتور اکشنز روشن شد!**\nنتایج مستقیماً به همین چت ارسال خواهد شد.",
-        )
-    else:
-        err_txt = await gh_res.text()
-        await send_bale_message(
-            env,
-            chat_id,
-            f"❌ خطا در اتصال به گیت‌هاب (HTTP {gh_res.status}):\n`{err_txt[:180]}`",
-        )
+        if gh_res.status == 204:
+            await send_bale_message(
+                env,
+                chat_id,
+                "✅ **موتور اکشنز استارت خورد!**\nگزارش و نتیجه کار مستقیم توسط گیت‌هاب به همین چت ارسال خواهد شد.",
+            )
+        else:
+            err_txt = await gh_res.text()
+            await send_bale_message(
+                env,
+                chat_id,
+                f"❌ خطا در استارت اکشنز (HTTP {gh_res.status}):\n`{err_txt[:180]}`",
+            )
+    except Exception as e:
+        await send_bale_message(env, chat_id, f"❌ خطای ارتباط با گیت‌هاب: {e}")
 
 
 async def send_bale_message(env, chat_id: str, text: str):
     token = get_var(env, "BALE_BOT_TOKEN")
-    await fetch(
-        f"https://tapi.bale.ai/bot{token}/sendMessage",
-        method="POST",
-        headers={"Content-Type": "application/json"},
-        body=json.dumps({"chat_id": chat_id, "text": text}),
-    )
+    try:
+        await fetch(
+            f"https://tapi.bale.ai/bot{token}/sendMessage",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"chat_id": chat_id, "text": text}),
+        )
+    except Exception as e:
+        print(f"Bale send error: {e}")
 
 
 async def send_bale_menu(env, chat_id: str, text: str):
@@ -355,12 +325,15 @@ async def send_bale_menu(env, chat_id: str, text: str):
         ],
         "resize_keyboard": True,
     }
-    await fetch(
-        f"https://tapi.bale.ai/bot{token}/sendMessage",
-        method="POST",
-        headers={"Content-Type": "application/json"},
-        body=json.dumps({"chat_id": chat_id, "text": text, "reply_markup": keyboard}),
-    )
+    try:
+        await fetch(
+            f"https://tapi.bale.ai/bot{token}/sendMessage",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"chat_id": chat_id, "text": text, "reply_markup": keyboard}),
+        )
+    except Exception as e:
+        print(f"Bale menu error: {e}")
 
 
 def render_public_shield() -> str:

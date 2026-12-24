@@ -3789,6 +3789,7 @@ jobs:
 
           PEAK_WORK_BYTES = 0
           CUMULATIVE_DISK_BYTES = 0
+          CAPTURE_FAILURE_REASONS = []
 
           def track_work_usage(path: Path):
               global PEAK_WORK_BYTES
@@ -4241,6 +4242,7 @@ jobs:
                   stitched.close()
 
           async def capture_web_page(context, url: str, host_lock: asyncio.Lock):
+              global CAPTURE_FAILURE_REASONS
               fatal_net_errors = (
                   "ERR_NAME_NOT_RESOLVED",
                   "ERR_CONNECTION_REFUSED",
@@ -4344,6 +4346,8 @@ jobs:
 
                       except Exception as e:
                           err_str = rc.mask_secrets(str(e))
+                          host = urlparse(url).hostname or "unknown host"
+                          CAPTURE_FAILURE_REASONS.append(f"{host}: {err_str[:180]}")
                           print(f"⚠️ تلاش {attempt} برای {url} با خطا مواجه شد: {err_str}", flush=True)
                           if any(code in err_str for code in fatal_net_errors) or "صفحه خطای واقعی سرور" in err_str:
                               return None, "", None, False
@@ -4674,7 +4678,9 @@ jobs:
                   rc.export_env("SUMMARY_SENT_BYTES", str(total_sent_bytes))
                   rc.export_env(
                       "SUMMARY_ERROR",
-                      f"{len(failed_pages)} صفحه/پیوند ناموفق بود." if failed_pages else ""
+                      "; ".join(CAPTURE_FAILURE_REASONS[:5])
+                      if CAPTURE_FAILURE_REASONS
+                      else (f"{len(failed_pages)} صفحه/پیوند ناموفق بود." if failed_pages else "")
                   )
                   tracker.stop()
                   shutil.rmtree(work_dir, ignore_errors=True)

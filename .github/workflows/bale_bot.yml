@@ -1338,6 +1338,29 @@ jobs:
           )
 
           if is_clean_actions:
+              summary_command = "اکشنز-پاک"
+          elif find_bale_channel_match:
+              summary_command = "شناسه-کانال-بله"
+          elif find_bale_match:
+              summary_command = "شناسه-چت-بله"
+          elif test_route_match:
+              summary_command = "تست-مسیر"
+          elif test_bale_match:
+              summary_command = "تست-بله"
+          elif pattern_download:
+              summary_command = "دانلود"
+          elif pattern_backup:
+              summary_command = "اسکرین-شات"
+          else:
+              summary_command = "نامشخص"
+          rc.export_env("SUMMARY_COMMAND_TYPE", summary_command)
+          rc.export_env("SUMMARY_PROCESSED", "0")
+          rc.export_env("SUMMARY_SUCCESS", "0")
+          rc.export_env("SUMMARY_FAILED", "0")
+          rc.export_env("SUMMARY_SENT_BYTES", "0")
+          rc.export_env("SUMMARY_ERROR", "")
+
+          if is_clean_actions:
               print("\n🧹 دستور پاک‌سازی تاریخچه GitHub Actions (اکشنز-پاک) دریافت شد", flush=True)
               headers = {
                   "Authorization": f"Bearer {gh_token}",
@@ -1493,7 +1516,21 @@ jobs:
                           if reply_chat_id:
                               rc.register_extra_secret(reply_chat_id)
                           command_label = "شناسه-کانال-بله" if channel_mode else "شناسه-چت-بله"
-                          reply = found_id
+                          variable_key = "BALE_CHANNEL_ID" if channel_mode else "BALE_CHAT_ID"
+                          reply = (
+                              "سلام رفیق! 👋\n"
+                              "شناسه کانال بله شناسایی شد:\n"
+                              f"📢 `{found_id}`\n\n"
+                              f"💡 این شناسه رو در متغیرهای مخزن با نام {variable_key} ذخیره کن."
+                              if channel_mode
+                              else (
+                                  "سلام رفیق! 👋\n"
+                                  "شناسه چت بله شما با موفقیت دریافت شد:\n"
+                                  f"🆔 `{found_id}`\n\n"
+                                  "💡 این شناسه رو در تنظیمات مخزنت "
+                                  f"(Settings -> Variables -> Actions) با نام {variable_key} ثبت کن تا ربات همیشه در خدمتت باشه! ✨"
+                              )
+                          )
                           notification_sent = False
                           if reply_chat_id:
                               try:
@@ -1533,7 +1570,11 @@ jobs:
                   if remaining > 0:
                       time.sleep(min(1, remaining))
               if not found_destination:
+                  rc.export_env("SUMMARY_ERROR", f"شناسهٔ {destination_label} در مهلت پنج‌دقیقه‌ای دریافت نشد.")
                   print(f"⌛ در مهلت پنج دقیقه‌ای شناسهٔ {destination_label} دریافت نشد.", flush=True)
+              else:
+                  rc.export_env("SUMMARY_PROCESSED", "1")
+                  rc.export_env("SUMMARY_SUCCESS", "1")
               sys.exit(0)
 
           if test_route_match:
@@ -1608,6 +1649,9 @@ jobs:
               quality = "عالی" if score >= 90 else "خوب" if score >= 75 else "متوسط" if score >= 55 else "ضعیف"
 
               elapsed_total = time.monotonic() - started_ping
+              rc.export_env("SUMMARY_PROCESSED", "20")
+              rc.export_env("SUMMARY_SUCCESS", str(successes))
+              rc.export_env("SUMMARY_FAILED", str(20 - successes))
               report = (
                   "🧪 **نتیجه تست-مسیر — سنجش کیفیت ارتباط اکشنز و بله**\n"
                   "━━━━━━━━━━━━━━━━━━━━\n"
@@ -2247,7 +2291,6 @@ jobs:
                   PEAK_WORK_BYTES = cur
 
           def pick_work_dir() -> Path:
-              tmp_free = shutil.disk_usage("/tmp").free
               mnt_free = 0
               if os.path.isdir("/mnt"):
                   try:
@@ -2255,7 +2298,7 @@ jobs:
                   except Exception:
                       mnt_free = 0
 
-              if mnt_free > tmp_free:
+              if mnt_free > 0:
                   mnt_work = Path("/mnt/dl_work")
                   try:
                       if not os.access("/mnt", os.W_OK):
@@ -3406,6 +3449,9 @@ jobs:
 
                   if max_cap_bytes <= 0:
                       err = "⚠️ فضای آزاد پس از کسر بافر ایمنی ۱۰ GiB کافی نیست؛ دانلود انجام نشد. فضای runner را افزایش دهید."
+                      rc.export_env("SUMMARY_PROCESSED", str(len(urls)))
+                      rc.export_env("SUMMARY_FAILED", str(len(urls)))
+                      rc.export_env("SUMMARY_ERROR", err)
                       rc.report_to_targets(err, rc.get_runner_diagnostics(volume_limit_bytes=0), IS_ISSUE, REPO_FULL, ISSUE_NUM, GH_TOKEN, ACTIVE_TARGETS, CREDS)
                       print(err, flush=True)
                       return
@@ -3553,6 +3599,12 @@ jobs:
                   for dp, dr in DISABLED_REASONS.items():
                       short_error_logs.append(f"پلتفرم {rc.PLATFORM_LABELS.get(dp, dp)} غیرفعال شد (۵×۱۰ث): {dr[:120]}")
 
+                  rc.export_env("SUMMARY_PROCESSED", str(len(urls)))
+                  rc.export_env("SUMMARY_SUCCESS", str(total_items_ok))
+                  rc.export_env("SUMMARY_FAILED", str(max(0, len(urls) - total_items_ok)))
+                  rc.export_env("SUMMARY_SENT_BYTES", str(total_sent_bytes))
+                  rc.export_env("SUMMARY_ERROR", "; ".join(short_error_logs[:5]))
+
                   diag_block = rc.get_runner_diagnostics(
                       peak_work_bytes=PEAK_WORK_BYTES,
                       cumulative_disk_bytes=CUMULATIVE_DISK_BYTES,
@@ -3621,6 +3673,7 @@ jobs:
               raise
           except Exception as e:
               err_text = rc.mask_secrets(str(e))
+              rc.export_env("SUMMARY_ERROR", err_text[:500])
               rc.write_error_log(
                   "Critical downloader failure",
                   err_text,
@@ -4615,6 +4668,14 @@ jobs:
                       await context.close()
                       await browser.close()
 
+                  rc.export_env("SUMMARY_PROCESSED", str(pages_captured + len(failed_pages)))
+                  rc.export_env("SUMMARY_SUCCESS", str(pages_captured))
+                  rc.export_env("SUMMARY_FAILED", str(len(failed_pages)))
+                  rc.export_env("SUMMARY_SENT_BYTES", str(total_sent_bytes))
+                  rc.export_env(
+                      "SUMMARY_ERROR",
+                      f"{len(failed_pages)} صفحه/پیوند ناموفق بود." if failed_pages else ""
+                  )
                   tracker.stop()
                   shutil.rmtree(work_dir, ignore_errors=True)
                   s_end = rc.get_tehran_shamsi_info()
@@ -4662,6 +4723,7 @@ jobs:
                       f"{disabled_details or ap_err}\n\n"
                       "💡 اگر مشکل از پسوند است، از پسوند دلخواه مثل `-(txt)` یا `-(1)` استفاده کن."
                   )
+                  rc.export_env("SUMMARY_ERROR", str(ap_err)[:500])
                   print(err_msg, flush=True)
                   rc.report_to_targets(err_msg, diag_block, IS_ISSUE, REPO_FULL, ISSUE_NUM, GH_TOKEN, None, None)
                   sys.exit(0)
@@ -4674,6 +4736,7 @@ jobs:
               asyncio.run(run_pipeline())
           except Exception as e:
               err_text = rc.mask_secrets(str(e))
+              rc.export_env("SUMMARY_ERROR", err_text[:500])
               rc.write_error_log(
                   "Critical screenshot failure",
                   err_text,
@@ -4716,6 +4779,7 @@ jobs:
           import json
           import os
           import platform
+          import re
           import shutil
           import urllib.error
           import urllib.request
@@ -4751,18 +4815,90 @@ jobs:
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
+              command_type = os.environ.get("SUMMARY_COMMAND_TYPE", "نامشخص")
+              summary_status = (
+                  "خطا" if status == "failure" or has_error
+                  else "متوقف" if status == "cancelled"
+                  else "موفق"
+              )
+              cpu_cores = os.cpu_count() or 0
+              cpu_model = "نامشخص"
+              try:
+                  with open("/proc/cpuinfo", encoding="utf-8", errors="ignore") as cpuinfo:
+                      for line in cpuinfo:
+                          if line.lower().startswith("model name"):
+                              cpu_model = line.split(":", 1)[1].strip()
+                              break
+              except OSError:
+                  pass
+              ram_total = ram_available = 0
+              try:
+                  with open("/proc/meminfo", encoding="utf-8") as meminfo:
+                      for line in meminfo:
+                          if line.startswith(("MemTotal:", "MemAvailable:")):
+                              key, value, *_ = line.split()
+                              if key == "MemTotal:":
+                                  ram_total = int(value) * 1024
+                              else:
+                                  ram_available = int(value) * 1024
+              except (OSError, ValueError):
+                  pass
+              free_disk = 0
+              disk_path = "/mnt" if Path("/mnt").exists() else "/"
+              try:
+                  free_disk = shutil.disk_usage(disk_path).free
+              except OSError:
+                  pass
+              processed = os.environ.get("SUMMARY_PROCESSED", "0")
+              succeeded = os.environ.get("SUMMARY_SUCCESS", "0")
+              failed = os.environ.get("SUMMARY_FAILED", "0")
+              sent_bytes = int(os.environ.get("SUMMARY_SENT_BYTES", "0") or 0)
+              error_reason = os.environ.get("SUMMARY_ERROR", "").strip()
+              if not error_reason and log_path.exists():
+                  error_reason = log_path.read_text(encoding="utf-8", errors="replace")[:2000].strip()
+              error_reason = re.sub(
+                  r"(?i)([?&](?:token|key|auth|signature|sig|hash|secret|password)=)[^&\s]+",
+                  r"\1[REDACTED]",
+                  error_reason
+              )
+              error_reason = re.sub(
+                  r"https://tapi\.bale\.ai/bot[^/\s]+/",
+                  "https://tapi.bale.ai/bot[REDACTED]/",
+                  error_reason
+              )
+              error_reason = re.sub(
+                  r"(?im)^(authorization|proxy-authorization|cookie|set-cookie)\s*:\s*.+$",
+                  r"\1: [REDACTED]",
+                  error_reason
+              )
+              error_reason = re.sub(r"[\r\n]+", " ", error_reason).strip()[:1200]
+              if not error_reason and status == "cancelled":
+                  error_reason = "لغو اجرای Workflow توسط GitHub یا کاربر."
               with open(summary_path, "a", encoding="utf-8") as summary:
-                  if status == "failure":
+                  summary.write(
+                      "## خلاصه اجرای بله بات 4.0\n\n"
+                      "| نوع دستور | وضعیت اجرا |\n"
+                      "| --- | --- |\n"
+                      f"| {command_type} | {summary_status} |\n\n"
+                      "### منابع runner\n\n"
+                      "| منبع | مقدار |\n"
+                      "| --- | --- |\n"
+                      f"| CPU | {cpu_cores} cores — {cpu_model} |\n"
+                      f"| RAM کل | {ram_total / (1024 ** 3):.1f} GiB |\n"
+                      f"| RAM آزاد | {ram_available / (1024 ** 3):.1f} GiB |\n"
+                      f"| دیسک آزاد ({disk_path}) | {free_disk / (1024 ** 3):.1f} GiB |\n\n"
+                      "### آمار پردازش\n\n"
+                      "| پردازش‌شده | موفق | ناموفق | حجم ارسال‌شده |\n"
+                      "| ---: | ---: | ---: | ---: |\n"
+                      f"| {processed} | {succeeded} | {failed} | {sent_bytes / (1024 ** 2):.1f} MiB |\n\n"
+                  )
+                  if error_reason:
+                      summary.write(f"### علت خطا / توقف\n\n{error_reason}\n\n")
+                  elif summary_status == "خطا":
                       summary.write(
-                          "## ❌ اجرای بله بات ناموفق بود\n\n"
-                          "جزئیات امن خطا در آرتیفکت `bale-error-debug-"
-                          + os.environ.get("RUN_ID", "")
-                          + "` قرار می‌گیرد.\n"
+                          "### علت خطا / توقف\n\n"
+                          f"جزئیات کامل و امن در آرتیفکت `bale-error-debug-{os.environ.get('RUN_ID', '')}` موجود است.\n\n"
                       )
-                  elif has_error:
-                      summary.write("## ⚠️ اجرای بله بات دارای خطای ثبت‌شده بود\n\nجزئیات در آرتیفکت خطا قرار می‌گیرد.\n")
-                  else:
-                      summary.write("## ✅ اجرای بله بات با موفقیت پایان یافت\n")
 
           issue_number = os.environ.get("ISSUE_NUMBER", "").strip()
           if status == "failure" and issue_number and os.environ.get("EVENT_NAME") in ("issues", "issue_comment"):

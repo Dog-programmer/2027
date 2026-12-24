@@ -1213,9 +1213,9 @@ jobs:
           import os, re, json, time, traceback, urllib.request, urllib.error
           import bale_common as rc
 
-          MAX_SCREENSHOT_NORMAL = 10
-          MAX_SCREENSHOT_CRAWL = 5
-          MAX_DOWNLOADER_LINKS = 10
+          MAX_SCREENSHOT_NORMAL = 30
+          MAX_SCREENSHOT_CRAWL = 10
+          MAX_DOWNLOADER_LINKS = 30
 
           bale_token = os.environ.get("BALE_BOT_TOKEN", "").strip()
           bale_chat_id = os.environ.get("BALE_CHAT_ID", "").strip()
@@ -1880,8 +1880,9 @@ jobs:
                       f"⛔ **تعداد لینک‌های دانلود بیش از سقف مجاز ({MAX_DOWNLOADER_LINKS} لینک) است!**\n\n"
                       f"تعداد لینک واردشده: {len(dl_urls)} مورد\n"
                       f"📌 **آدرس‌های اضافی که باید حذف شوند:**\n{extra_list}\n\n"
-                      "لطفاً حداکثر ۱۰ لینک بفرستید؛ اجرا متوقف شد."
+                      f"لطفاً حداکثر {MAX_DOWNLOADER_LINKS} لینک بفرستید؛ اجرا متوقف شد."
                   )
+                  rc.export_env("SUMMARY_ERROR", f"تعداد لینک‌های دانلود بیش از سقف {MAX_DOWNLOADER_LINKS} لینک بود.")
                   rc.report_to_targets(limit_msg, rc.get_runner_diagnostics(), is_issue, repo_full, issue_num, gh_token, configured_available_platforms(), creds)
                   sys.exit(0)
 
@@ -1965,8 +1966,9 @@ jobs:
                   f"⛔ **تعداد لینک‌های {mode_label} بیش از سقف مجاز ({max_allowed} لینک) است!**\n\n"
                   f"تعداد لینک واردشده: {len(parsed_urls)} مورد\n"
                   f"📌 **آدرس‌های اضافی که باید حذف شوند:**\n{extra_list}\n\n"
-                  "لطفاً تعداد لینک‌ها را اصلاح کنید؛ اجرا متوقف شد."
+                  f"لطفاً حداکثر {max_allowed} لینک بفرستید؛ اجرا متوقف شد."
               )
+              rc.export_env("SUMMARY_ERROR", f"تعداد لینک‌های اسکرین‌شات بیش از سقف {max_allowed} لینک بود.")
               rc.report_to_targets(limit_msg, rc.get_runner_diagnostics(), is_issue, repo_full, issue_num, gh_token, configured_available_platforms(), creds)
               sys.exit(0)
 

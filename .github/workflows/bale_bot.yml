@@ -1031,9 +1031,11 @@ jobs:
                       cid = creds["bale_channel_chat_id"]
                   lbl = PLATFORM_LABELS.get(plat, plat)
                   try:
-                      print(f"   📤 [{lbl}] ارسال {send_filename} ({format_bytes(fpath.stat().st_size)})...", flush=True)
+                      clean_name = mask_secrets(send_filename)
+                      size_str = format_bytes(fpath.stat().st_size)
+                      print(f"   [Bale Engine] -> Processing: {clean_name} | Size: {size_str}", flush=True)
                       bale_deliver_file_strict(session, tok, cid, fpath, send_filename, caption, spoof_ext=spoof_ext)
-                      print(f"   ✅ [{lbl}] {send_filename} ارسال شد.", flush=True)
+                      print("   [Bale Engine] -> Delivered successfully! ✅", flush=True)
                       results[plat] = True
                   except PlatformDeliveryDisabledError as pde:
                       print(f"   ⛔ پلتفرم [{lbl}] پس از {DELIVERY_MAX_ATTEMPTS} بار تلاش غیرفعال شد!\n      علت: {pde.reason}", flush=True)
@@ -1236,11 +1238,9 @@ jobs:
           elif event_name == "issues":
               raw_text = f"{os.environ.get('ISSUE_TITLE', '')}\n{os.environ.get('ISSUE_BODY', '')}"
           else:
+              custom_cmd = os.environ.get("CUSTOM_COMMAND", "").strip()
               action_mode = os.environ.get("ACTION_MODE", "").strip()
-              if action_mode == "اجرای فرمان متنی دلخواه (کادر زیر)":
-                  raw_text = os.environ.get("CUSTOM_COMMAND", "").strip()
-              else:
-                  raw_text = action_mode
+              raw_text = custom_cmd or action_mode
 
           norm_text = rc.normalize_text(raw_text).strip()
           print(f"📩 رویداد: {event_name} | شماره ایشو: {issue_num or '-'} | طول ورودی: {len(norm_text)}", flush=True)
@@ -2030,11 +2030,13 @@ jobs:
             /usr/lib/jvm \
             /usr/local/share/powershell \
             /usr/local/share/vcpkg \
+            /usr/local/share/boost \
             /opt/microsoft \
             /usr/share/sbt \
             /usr/local/share/chromium \
             /usr/lib/chromium \
-            /home/runner/.cache/puppeteer
+            /home/runner/.cache/puppeteer \
+            /var/lib/docker
           do
             if [ -e "$path" ]; then
               echo "پاک‌سازی ابزار غیرضروری runner: $path"
@@ -2063,7 +2065,7 @@ jobs:
               FREE_BYTES="$MNT_FREE_BYTES"
             fi
           fi
-          SAFETY_RESERVE_BYTES=$((10 * 1024 * 1024 * 1024))
+          SAFETY_RESERVE_BYTES=$((5 * 1024 * 1024 * 1024))
           MAX_CAP_BYTES=$((50 * 1024 * 1024 * 1024))
           if [ "$FREE_BYTES" -gt "$SAFETY_RESERVE_BYTES" ]; then
             DYNAMIC_CAP_BYTES=$((FREE_BYTES - SAFETY_RESERVE_BYTES))
@@ -2074,7 +2076,7 @@ jobs:
             DYNAMIC_CAP_BYTES=0
           fi
           echo "فضای آزاد مسیر کاری ($FREE_PATH) پس از پاک‌سازی: $((FREE_BYTES / 1024 / 1024 / 1024)) GiB"
-          echo "سقف پویای ورودی پس از کسر بافر ۱۰ GiB: $((DYNAMIC_CAP_BYTES / 1024 / 1024 / 1024)) GiB"
+          echo "حد بالای ورودی پس از کسر بافر ۵ GiB: $((DYNAMIC_CAP_BYTES / 1024 / 1024 / 1024)) GiB"
           if [ "$FREE_BYTES" -lt $((60 * 1024 * 1024 * 1024)) ]; then
             echo "::warning::فضای آزاد کمتر از ۶۰ GiB است؛ اجرا با سقف پویای کاهش‌یافته ادامه می‌یابد."
           fi
@@ -2085,7 +2087,7 @@ jobs:
           } >> "$GITHUB_ENV"
           {
             echo "Disk free on $FREE_PATH after cleanup: $FREE_BYTES bytes"
-            echo "Dynamic input cap after 10 GiB reserve: $DYNAMIC_CAP_BYTES bytes"
+            echo "Maximum input cap after 5 GiB reserve: $DYNAMIC_CAP_BYTES bytes"
           } >> "$RUNNER_TEMP/disk_cleanup.log"
 
       - name: "📦 آماده‌سازی موتور ۴.۰ (yt-dlp + ffmpeg + Google Chrome + RAR)"
@@ -2135,7 +2137,7 @@ jobs:
               50 * 1024**3,
               max(0, int(os.environ.get("DISK_DYNAMIC_CAP_BYTES", str(50 * 1024**3))))
           )
-          SAFETY_RESERVE_BYTES = 10 * 1024**3
+          SAFETY_RESERVE_BYTES = 5 * 1024**3
           WATCHDOG_SECONDS = 21599
 
           RUNNER_CACHE_DIRS = (
@@ -3440,6 +3442,7 @@ jobs:
               out_dir.mkdir(parents=True, exist_ok=True)
 
               max_cap_bytes = compute_current_cap(work_dir)
+              rc.export_env("DISK_DYNAMIC_CAP_BYTES", str(max_cap_bytes))
               try:
                   avail_now = shutil.disk_usage(work_dir).free
                   urls = CFG.get("urls", [])
@@ -3448,7 +3451,7 @@ jobs:
                   plat_str = " ➔ ".join(rc.PLATFORM_LABELS[p] for p in ACTIVE_TARGETS)
 
                   if max_cap_bytes <= 0:
-                      err = "⚠️ فضای آزاد پس از کسر بافر ایمنی ۱۰ GiB کافی نیست؛ دانلود انجام نشد. فضای runner را افزایش دهید."
+                      err = "⚠️ فضای آزاد پس از کسر بافر ایمنی ۵ GiB کافی نیست؛ دانلود انجام نشد. فضای runner را افزایش دهید."
                       rc.export_env("SUMMARY_PROCESSED", str(len(urls)))
                       rc.export_env("SUMMARY_FAILED", str(len(urls)))
                       rc.export_env("SUMMARY_ERROR", err)
@@ -4780,6 +4783,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID || vars.BALE_CHAT_ID }}
         run: |
           python3 - <<'PY'
           import json
@@ -4863,7 +4868,7 @@ jobs:
               if not error_reason and log_path.exists():
                   error_reason = log_path.read_text(encoding="utf-8", errors="replace")[:2000].strip()
               error_reason = re.sub(
-                  r"(?i)([?&](?:token|key|auth|signature|sig|hash|secret|password)=)[^&\s]+",
+                  r"(?i)((?:[?&]|\b)(?:token|key|auth|signature|sig|hash|secret|password)\s*=\s*)[^&\s]+",
                   r"\1[REDACTED]",
                   error_reason
               )
@@ -4877,43 +4882,86 @@ jobs:
                   r"\1: [REDACTED]",
                   error_reason
               )
+              for secret_name in ("BALE_BOT_TOKEN", "GITHUB_TOKEN", "BALE_CHAT_ID"):
+                  secret_value = os.environ.get(secret_name, "").strip()
+                  if secret_value:
+                      error_reason = error_reason.replace(secret_value, "[REDACTED]")
               error_reason = re.sub(r"[\r\n]+", " ", error_reason).strip()[:1200]
               if not error_reason and status == "cancelled":
                   error_reason = "لغو اجرای Workflow توسط GitHub یا کاربر."
+              if status == "failure":
+                  callout = (
+                      "> [!CAUTION]\n"
+                      "> ### ❌ خطا در اجرای بله بات ۴.۰\n"
+                      f"> **علت دقیق:** {error_reason or 'جزئیات کامل و امن در آرتیفکت خطا موجود است.'}\n\n"
+                  )
+              elif summary_status == "متوقف":
+                  callout = (
+                      "> [!CAUTION]\n"
+                      "> ### ⏹️ اجرای بله بات ۴.۰ متوقف شد\n"
+                      f"> **علت:** {error_reason or 'لغو اجرای Workflow توسط GitHub یا کاربر.'}\n\n"
+                  )
+              elif summary_status == "خطا":
+                  callout = (
+                      "> [!CAUTION]\n"
+                      "> ### ❌ خطا در اجرای بله بات ۴.۰\n"
+                      f"> **علت دقیق:** {error_reason or 'جزئیات کامل و امن در آرتیفکت خطا موجود است.'}\n\n"
+                  )
+              else:
+                  callout = "> [!TIP]\n> ### ✅ اجرای بله بات ۴.۰ با موفقیت انجام شد\n\n"
+              dynamic_cap = int(os.environ.get("DISK_DYNAMIC_CAP_BYTES", "0") or 0)
+              ram_used = max(0, ram_total - ram_available)
               with open(summary_path, "a", encoding="utf-8") as summary:
                   summary.write(
-                      "## خلاصه اجرای بله بات 4.0\n\n"
+                      callout
+                      + "## خلاصه اجرای بله بات 4.0\n\n"
                       "| نوع دستور | وضعیت اجرا |\n"
                       "| --- | --- |\n"
                       f"| {command_type} | {summary_status} |\n\n"
                       "### منابع runner\n\n"
                       "| منبع | مقدار |\n"
                       "| --- | --- |\n"
-                      f"| CPU | {cpu_cores} cores — {cpu_model} |\n"
-                      f"| RAM کل | {ram_total / (1024 ** 3):.1f} GiB |\n"
-                      f"| RAM آزاد | {ram_available / (1024 ** 3):.1f} GiB |\n"
-                      f"| دیسک آزاد ({disk_path}) | {free_disk / (1024 ** 3):.1f} GiB |\n\n"
+                      f"| ⚙️ پردازنده | {cpu_cores} Cores — {cpu_model} |\n"
+                      f"| 🧠 حافظه RAM | {ram_used / (1024 ** 3):.1f} / {ram_total / (1024 ** 3):.1f} GiB مصرف‌شده / کل |\n"
+                      f"| 💾 فضای دیسک | {free_disk / (1024 ** 3):.1f} GiB آزاد / {dynamic_cap / (1024 ** 3):.1f} GiB سقف پویا |\n\n"
                       "### آمار پردازش\n\n"
                       "| پردازش‌شده | موفق | ناموفق | حجم ارسال‌شده |\n"
                       "| ---: | ---: | ---: | ---: |\n"
                       f"| {processed} | {succeeded} | {failed} | {sent_bytes / (1024 ** 2):.1f} MiB |\n\n"
                   )
-                  if error_reason:
-                      summary.write(f"### علت خطا / توقف\n\n{error_reason}\n\n")
-                  elif summary_status == "خطا":
-                      summary.write(
-                          "### علت خطا / توقف\n\n"
-                          f"جزئیات کامل و امن در آرتیفکت `bale-error-debug-{os.environ.get('RUN_ID', '')}` موجود است.\n\n"
+              if has_error or status == "failure":
+                  bale_token = os.environ.get("BALE_BOT_TOKEN", "").strip()
+                  bale_chat_id = os.environ.get("BALE_CHAT_ID", "").strip()
+                  if bale_token and bale_chat_id:
+                      safe_reason = error_reason or "خطای نامشخص؛ جزئیات در گزارش اجرای GitHub موجود است."
+                      message = f"سلام رفیق! اجرای بله بات با خطا متوقف شد.\nعلت: {safe_reason}"
+                      request = urllib.request.Request(
+                          f"https://tapi.bale.ai/bot{bale_token}/sendMessage",
+                          data=json.dumps({"chat_id": bale_chat_id, "text": message}).encode("utf-8"),
+                          headers={"Content-Type": "application/json", "User-Agent": "Bale-Bot-4.0"},
+                          method="POST",
                       )
+                      try:
+                          with urllib.request.urlopen(request, timeout=20) as response:
+                              if response.status >= 400:
+                                  print(f"::warning::ارسال گزارش خطا به بله ناموفق بود (HTTP {response.status}).")
+                      except urllib.error.HTTPError as error:
+                          print(f"::warning::ارسال گزارش خطا به بله ناموفق بود (HTTP {error.code}).")
+                      except OSError as error:
+                          print(f"::warning::ارسال گزارش خطا به بله ناموفق بود ({type(error).__name__}).")
+                  else:
+                      print("::warning::گزارش خطا به بله ارسال نشد؛ توکن یا شناسهٔ چت تنظیم نشده است.")
 
           issue_number = os.environ.get("ISSUE_NUMBER", "").strip()
-          if status == "failure" and issue_number and os.environ.get("EVENT_NAME") in ("issues", "issue_comment"):
+          if has_error and issue_number and os.environ.get("EVENT_NAME") in ("issues", "issue_comment"):
               repo = os.environ["REPO_FULL"]
               token = os.environ.get("GITHUB_TOKEN", "")
               url = f"https://api.github.com/repos/{repo}/issues/{issue_number}/comments"
+              issue_reason = re.sub(r"[\r\n]+", " ", error_reason).strip()[:1000]
               message = (
-                  "❌ اجرای دستور بله بات با خطا متوقف شد. "
-                  f"گزارش کامل و ماسک‌شده در اجرای Actions موجود است: {os.environ['RUN_URL']}"
+                  "❌ اجرای دستور بله بات با خطا متوقف شد.\n\n"
+                  f"علت: {issue_reason or 'جزئیات کامل و امن در گزارش اجرای Actions موجود است.'}\n\n"
+                  f"گزارش اجرا: {os.environ['RUN_URL']}"
               )
               request = urllib.request.Request(
                   url,
@@ -4931,8 +4979,8 @@ jobs:
                       print("کامنت خطا روی ایشو ثبت شد.")
               except urllib.error.HTTPError as error:
                   print(f"::warning::ثبت کامنت خطا روی ایشو ناموفق بود (HTTP {error.code}).")
-              except urllib.error.URLError as error:
-                  print(f"::warning::ثبت کامنت خطا روی ایشو ناموفق بود: {error.reason}.")
+              except OSError as error:
+                  print(f"::warning::ثبت کامنت خطا روی ایشو ناموفق بود ({type(error).__name__}).")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"has_error={'true' if has_error else 'false'}\n")

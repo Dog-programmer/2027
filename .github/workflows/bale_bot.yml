@@ -1,13 +1,25 @@
-name: "بله بات 3.0"
+name: "بله بات 4.0"
 
 on:
   workflow_dispatch:
     inputs:
-      manual_command:
-        description: "فرمت: بک-آپ-(لینک)-(txt)-(کانال) | بک-آپ-دانلود-(لینک)-(کانال) | شناسه-چت-بله | شناسه-کانال-بله | تست-بله | تست5 | اکشنز-پاک"
+      action_mode:
+        description: "نوع عملیات بله بات 4.0"
         required: true
-        type: string
+        type: choice
         default: "شناسه-چت-بله"
+        options:
+          - "اجرای فرمان متنی دلخواه (کادر زیر)"
+          - "شناسه-چت-بله"
+          - "شناسه-کانال-بله"
+          - "تست-مسیر"
+          - "تست-بله"
+          - "اکشنز-پاک"
+      custom_command:
+        description: "فرمان دلخواه؛ اسکرین-شات-(https://example.com)-(کل) یا دانلود-(https://example.com/file.zip)-(txt)-(کانال)"
+        required: false
+        type: string
+        default: ""
   issues:
     types: [opened]
   issue_comment:
@@ -24,7 +36,7 @@ concurrency:
 
 jobs:
   bale-master-engine:
-    name: "موتور پایدار بله بات 3.0 (بله)"
+    name: "موتور پایدار بله بات 4.0 (بله)"
     runs-on: ubuntu-latest
     timeout-minutes: 360
     if: >-
@@ -125,7 +137,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: "🧩 ساخت ماژول مشترک امنیتی و ارسال پایدار بله ۳.۰"
+      - name: "🧩 ساخت ماژول مشترک امنیتی و ارسال پایدار بله ۴.۰"
         if: steps.pre-auth.outputs.authorized == 'true'
         run: |
           cat << 'PYTHON_EOF' > /tmp/bale_common.py
@@ -154,7 +166,7 @@ jobs:
           except Exception:
               ZoneInfo = None
 
-          VERSION = "3.0"
+          VERSION = "4.0"
           RAR_PART_SIZE = "40m"
           DELIVERY_MAX_ATTEMPTS = 4
           DELIVERY_RETRY_WAIT_SEC = 2
@@ -314,7 +326,7 @@ jobs:
 
           def mask_secrets(s: str) -> str:
               res = str(s)
-              for key in ("BALE_BOT_TOKEN", "BALE_CHAT_ID", "BALE_CHANNEL_ID", "BALE_VARIABLES_TOKEN", "GITHUB_TOKEN"):
+              for key in ("BALE_BOT_TOKEN", "BALE_CHAT_ID", "BALE_CHANNEL_ID", "GITHUB_TOKEN"):
                   val = os.environ.get(key, "").strip()
                   if val:
                       res = res.replace(val, f"[HIDDEN_{key}]")
@@ -597,7 +609,7 @@ jobs:
               runner_ip = "نامشخص"
               for ip_url in ("https://api.ipify.org", "https://checkip.amazonaws.com", "https://ifconfig.me/ip"):
                   try:
-                      req = urllib.request.Request(ip_url, headers={"User-Agent": "Bale-Bot-3.0"})
+                      req = urllib.request.Request(ip_url, headers={"User-Agent": "Bale-Bot-4.0"})
                       with urllib.request.urlopen(req, timeout=5) as resp:
                           val = resp.read().decode("utf-8", errors="ignore").strip()
                           if val and len(val) <= 64:
@@ -721,7 +733,7 @@ jobs:
                       headers={
                           "Content-Type": "application/json",
                           "Connection": "keep-alive",
-                          "User-Agent": "Bale-Bot-3.0"
+                          "User-Agent": "Bale-Bot-4.0"
                       },
                       method="POST"
                   )
@@ -829,7 +841,7 @@ jobs:
                       "Authorization": f"Bearer {gh_token}",
                       "Accept": "application/vnd.github+json",
                       "Content-Type": "application/json",
-                      "User-Agent": "Bale-Bot-3.0"
+                      "User-Agent": "Bale-Bot-4.0"
                   },
                   method="POST"
               )
@@ -899,9 +911,9 @@ jobs:
                               files={"document": (send_filename, fp, mime_type)},
                               headers={
                                   "Connection": "keep-alive",
-                                  "User-Agent": "Bale-Bot-3.0"
+                                  "User-Agent": "Bale-Bot-4.0"
                               },
-                              timeout=(60, 300)
+                              timeout=(120, 900)
                           )
                       if resp.status_code == 429:
                           write_error_log(
@@ -963,17 +975,24 @@ jobs:
                       last_error = mask_secrets(str(exc))
                       if isinstance(exc, (PermissionError, ValueError)):
                           raise PlatformDeliveryDisabledError("bale", last_error) from exc
+                      exc_name = exc.__class__.__name__.lower()
+                      network_error = (
+                          exc_name in ("timeout", "connecttimeout", "readtimeout", "connectionerror", "chunkedencodingerror")
+                          or "timeout" in exc_name
+                          or "connection" in exc_name
+                      )
+                      classified_error = f"خطای شبکه/تاخیر انتقال: {last_error}" if network_error else last_error
                       if attempt < DELIVERY_MAX_ATTEMPTS:
-                          _API_BASE_INTERVAL["bale"] = min(_API_BASE_INTERVAL["bale"] + 0.3, 3.0)
+                          _API_BASE_INTERVAL["bale"] = min(_API_BASE_INTERVAL["bale"] + 0.3, 4.0)
                           print(
-                              f"   ⚠️ [بله] خطا در ارسال {send_filename} (تلاش {attempt}/{DELIVERY_MAX_ATTEMPTS}): {last_error} — تلاش مجدد با پس‌افت نمایی...",
+                              f"   ⚠️ [بله] خطا در ارسال {send_filename} (تلاش {attempt}/{DELIVERY_MAX_ATTEMPTS}): {classified_error} — تلاش مجدد با پس‌افت نمایی...",
                               flush=True
                           )
                           time.sleep(min(DELIVERY_RETRY_WAIT_SEC * (2 ** (attempt - 1)), 15))
                       else:
                           raise PlatformDeliveryDisabledError(
                               "bale",
-                              f"ارسال `{send_filename}` به بله پس از {DELIVERY_MAX_ATTEMPTS} بار تلاش با پس‌افت نمایی ناموفق بود. علت: {last_error}"
+                              f"ارسال `{send_filename}` به بله پس از {DELIVERY_MAX_ATTEMPTS} بار تلاش با پس‌افت نمایی ناموفق بود. علت: {classified_error}"
                           )
 
           def broadcast_text_to_targets(
@@ -1177,8 +1196,8 @@ jobs:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID || vars.BALE_CHAT_ID }}
           BALE_CHANNEL_ID: ${{ secrets.BALE_CHANNEL_ID || vars.BALE_CHANNEL_ID }}
-          BALE_VARIABLES_TOKEN: ${{ secrets.BALE_VARIABLES_TOKEN || secrets.GITHUB_TOKEN }}
-          MANUAL_CMD: ${{ github.event.inputs.manual_command }}
+          ACTION_MODE: ${{ github.event.inputs.action_mode }}
+          CUSTOM_COMMAND: ${{ github.event.inputs.custom_command }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ github.event.issue.body }}
@@ -1217,7 +1236,11 @@ jobs:
           elif event_name == "issues":
               raw_text = f"{os.environ.get('ISSUE_TITLE', '')}\n{os.environ.get('ISSUE_BODY', '')}"
           else:
-              raw_text = os.environ.get("MANUAL_CMD", "")
+              action_mode = os.environ.get("ACTION_MODE", "").strip()
+              if action_mode == "اجرای فرمان متنی دلخواه (کادر زیر)":
+                  raw_text = os.environ.get("CUSTOM_COMMAND", "").strip()
+              else:
+                  raw_text = action_mode
 
           norm_text = rc.normalize_text(raw_text).strip()
           print(f"📩 رویداد: {event_name} | شماره ایشو: {issue_num or '-'} | طول ورودی: {len(norm_text)}", flush=True)
@@ -1301,9 +1324,18 @@ jobs:
           find_bale_match = re.search(rf"{LEAD}شناسه[\s\-\u200c]*چت[\s\-\u200c]*بله{TRAIL}", norm_text)
           find_bale_channel_match = re.search(rf"{LEAD}شناسه[\s\-\u200c]*کانال[\s\-\u200c]*بله{TRAIL}", norm_text)
           test_bale_match = re.search(rf"{LEAD}تست[\s\-\u200c]*بله{TRAIL}", norm_text)
-          test5_match = re.search(rf"{LEAD}تست5{TRAIL}", norm_text)
-          pattern_download = re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*دانلود[\s\-\u200c]*\(", norm_text)
-          pattern_backup = re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*\(", norm_text)
+          test_route_match = (
+              re.search(rf"{LEAD}(?:test_route_match|test[\s_\\-]*route[\s_\\-]*match|تست[\s\-\u200c]*مسیر){TRAIL}", norm_text, re.IGNORECASE)
+              or re.search(rf"{LEAD}تست5{TRAIL}", norm_text)
+          )
+          pattern_download = (
+              re.search(rf"{LEAD}دانلود[\s\-\u200c]*\(", norm_text)
+              or re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*دانلود[\s\-\u200c]*\(", norm_text)
+          )
+          pattern_backup = (
+              re.search(rf"{LEAD}اسکرین[\s\-\u200c]*شات[\s\-\u200c]*\(", norm_text)
+              or re.search(rf"{LEAD}بک[\s\-\u200c]*آپ[\s\-\u200c]*\(", norm_text)
+          )
 
           if is_clean_actions:
               print("\n🧹 دستور پاک‌سازی تاریخچه GitHub Actions (اکشنز-پاک) دریافت شد", flush=True)
@@ -1311,7 +1343,7 @@ jobs:
                   "Authorization": f"Bearer {gh_token}",
                   "Accept": "application/vnd.github+json",
                   "X-GitHub-Api-Version": "2022-11-28",
-                  "User-Agent": "Bale-Bot-3.0"
+                  "User-Agent": "Bale-Bot-4.0"
               }
               deleted_count = 0
               skipped_ids = {current_run_id}
@@ -1383,7 +1415,6 @@ jobs:
                   sys.exit(1)
 
               destination_label = "کانال" if channel_mode else "چت"
-              variable_name = "BALE_CHANNEL_ID" if channel_mode else "BALE_CHAT_ID"
               print(f"🎧 به مدت ۵ دقیقه منتظر پیام تازه می‌مانم تا شناسهٔ {destination_label} را ثبت کنم...", flush=True)
 
               def extract_bale_destination(update, not_before: int, want_channel: bool):
@@ -1423,41 +1454,6 @@ jobs:
                           return chat_id, chat_id
                   return None
 
-              def persist_bale_id(variable_name: str, chat_id: str):
-                  url = f"https://api.github.com/repos/{repo_full}/actions/variables/{variable_name}"
-                  variables_token = os.environ.get("BALE_VARIABLES_TOKEN", "").strip()
-                  headers = {"Authorization": f"Bearer {variables_token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Bale-Bot-3.0"}
-                  body = json.dumps({"name": variable_name, "value": chat_id}).encode("utf-8")
-                  req = urllib.request.Request(url, headers=headers, method="GET")
-                  try:
-                      with urllib.request.urlopen(req, timeout=20):
-                          method = "PATCH"
-                  except urllib.error.HTTPError as ex:
-                      if ex.code != 404:
-                          if ex.code == 403:
-                              raise PermissionError(
-                                  f"GitHub rejected access to Actions variables (HTTP 403). "
-                                  "Set repository secret BALE_VARIABLES_TOKEN to a fine-grained token "
-                                  "with Actions read/write access, or add the variable manually."
-                              ) from None
-                          raise RuntimeError(f"خواندن متغیر {variable_name} ناموفق بود (HTTP {ex.code}).") from ex
-                      method = "POST"
-                      url = f"https://api.github.com/repos/{repo_full}/actions/variables"
-                  req = urllib.request.Request(url, data=body, headers={**headers, "Content-Type": "application/json"}, method=method)
-                  try:
-                      with urllib.request.urlopen(req, timeout=20):
-                          return
-                  except urllib.error.HTTPError as ex:
-                      if ex.code == 403:
-                          raise PermissionError(
-                              f"GitHub rejected writing Actions variables (HTTP 403). "
-                              "Set repository secret BALE_VARIABLES_TOKEN to a fine-grained token "
-                              "with Actions read/write access, or add the variable manually."
-                          ) from None
-                      raise RuntimeError(f"ذخیرهٔ خودکار {variable_name} ناموفق بود (HTTP {ex.code}).") from ex
-                  except Exception as ex:
-                      raise RuntimeError(f"ذخیرهٔ خودکار {variable_name} ناموفق بود: {rc.mask_secrets(str(ex))}") from ex
-
               found_destination = None
               bale_offset = 0
               start_time = time.time()
@@ -1496,68 +1492,8 @@ jobs:
                           rc.register_extra_secret(found_id)
                           if reply_chat_id:
                               rc.register_extra_secret(reply_chat_id)
-                          manual_registration = channel_mode
-                          persisted = False
-                          persist_error = None
-                          if manual_registration:
-                              print(
-                                  f"📋 شناسهٔ کانال استخراج شد؛ برای {variable_name} درخواست ذخیرهٔ خودکار ارسال نمی‌شود.",
-                                  flush=True
-                              )
-                          else:
-                              try:
-                                  persist_bale_id(variable_name, found_id)
-                                  persisted = True
-                                  print(f"✅ شناسه در متغیر مخزن {variable_name} ذخیره شد.", flush=True)
-                              except Exception as ex:
-                                  persist_error = ex
-                                  print(f"⚠️ ذخیرهٔ خودکار شناسه انجام نشد: {rc.mask_secrets(str(ex))}", flush=True)
-                                  try:
-                                      rc.write_error_log(
-                                          "Bale ID persistence failed",
-                                          rc.mask_secrets(str(ex)),
-                                          trace=traceback.format_exc()
-                                      )
-                                  except Exception as log_ex:
-                                      print(f"⚠️ ثبت جزئیات خطای ذخیره هم ناموفق بود: {rc.mask_secrets(str(log_ex))}", flush=True)
-                          if manual_registration:
-                              persistence_status = "📋 ثبت دستی لازم است؛ هیچ درخواست GitHub برای ذخیره ارسال نشد."
-                          elif persisted:
-                              persistence_status = "✅ ذخیرهٔ خودکار با موفقیت انجام شد."
-                          elif isinstance(persist_error, PermissionError):
-                              persistence_status = "⚠️ ذخیرهٔ خودکار ممکن نشد (محدودیت دسترسی GitHub، HTTP 403)."
-                          else:
-                              persistence_status = "⚠️ ذخیرهٔ خودکار ناموفق بود؛ متغیر را دستی ثبت کنید."
                           command_label = "شناسه-کانال-بله" if channel_mode else "شناسه-چت-بله"
-                          manual_hint = (
-                              f"\n📋 در GitHub به این مسیر بروید و مقدار را با نام {variable_name} ثبت کنید:\n"
-                              f"https://github.com/{repo_full}/settings/variables/actions"
-                              if manual_registration
-                              else (
-                              f"\n🔐 برای ذخیرهٔ خودکار، سکرت BALE_VARIABLES_TOKEN را با دسترسی Actions read/write تنظیم کنید؛ "
-                              f"یا متغیر {variable_name} را دستی بسازید."
-                              if isinstance(persist_error, PermissionError)
-                              else (f"\n🛠 متغیر مخزن {variable_name} را در Settings → Secrets and variables → Actions ثبت کنید."
-                                    if not persisted else "")
-                              )
-                          )
-                          reply = (
-                              f"📢 شناسهٔ {destination_label} شناسایی شد\n"
-                              "━━━━━━━━━━━━━━━━━━━━\n"
-                              f"🆔 شناسه: {found_id}\n"
-                              f"📌 وضعیت ذخیره: {persistence_status}"
-                              f"{manual_hint}\n\n"
-                              "💡 برای ارسال خروجی به کانال، -(کانال) را به انتهای دستور اضافه کنید:\n"
-                              "• بک-آپ-(https://example.com)-(کانال)\n"
-                              "• بک-آپ-دانلود-(https://example.com/file.zip)-(کانال)"
-                              if channel_mode
-                              else (
-                                  f"💬 شناسهٔ چت بله شناسایی شد\n"
-                                  "━━━━━━━━━━━━━━━━━━━━\n"
-                                  f"🆔 شناسه: {found_id}\n"
-                                  f"📌 وضعیت ذخیره: {persistence_status}{manual_hint}"
-                              )
-                          )
+                          reply = found_id
                           notification_sent = False
                           if reply_chat_id:
                               try:
@@ -1577,41 +1513,12 @@ jobs:
                                   except Exception as log_ex:
                                       print(f"⚠️ ذخیرهٔ لاگ ارسال پیام تأیید هم ناموفق بود: {rc.mask_secrets(str(log_ex))}", flush=True)
                                   print(f"⚠️ ارسال پیام تأیید به بله ناموفق بود: {rc.mask_secrets(str(ex))}", flush=True)
-                          print(
-                              f"{'✅ پیام تأیید ارسال شد' if notification_sent else '⚠️ پیام خصوصی تأیید ارسال نشد'}؛ "
-                              f"شناسهٔ {destination_label} شناسایی شد.",
-                              flush=True
-                          )
+                          print(found_id, flush=True)
                           if is_issue and issue_num:
-                              if manual_registration:
-                                  status_note = (
-                                      f"📋 این فرمان عمداً متغیر را خودکار ذخیره نکرد. شناسه را از پیام بله کپی و "
-                                      f"در [تنظیمات Variables مخزن](https://github.com/{repo_full}/settings/variables/actions) "
-                                      f"با نام `{variable_name}` ثبت کنید."
-                                  )
-                              elif persisted:
-                                  status_note = f"✅ ذخیرهٔ خودکار در `{variable_name}` انجام شد."
-                              elif isinstance(persist_error, PermissionError):
-                                  status_note = (
-                                      f"⚠️ GitHub API دسترسی ویرایش متغیرها را با HTTP 403 رد کرد. "
-                                      f"برای ذخیرهٔ خودکار، سکرت `BALE_VARIABLES_TOKEN` را با دسترسی Actions read/write تنظیم کنید؛ "
-                                      f"یا `{variable_name}` را دستی ثبت کنید."
-                                  )
-                              else:
-                                  status_note = f"⚠️ ذخیرهٔ خودکار ناموفق بود؛ مقدار `{variable_name}` را دستی ثبت کنید و لاگ اجرا را ببینید."
-                              privacy_note = (
-                                  "شناسهٔ کامل برای حفظ حریم خصوصی فقط در پیام تأیید بله نمایش داده شد."
-                                  if notification_sent
-                                  else "ارسال پیام خصوصی ناموفق بود؛ شناسه برای حفظ حریم خصوصی در Issue درج نمی‌شود."
-                              )
                               issue_note = (
                                   f"### 📢 {command_label} شناسایی شد\n\n"
                                   "━━━━━━━━━━━━━━━━━━━━\n\n"
-                                  f"📌 **وضعیت ذخیره:** {status_note}\n\n"
-                                  f"💬 {privacy_note}\n\n"
-                                  "💡 برای ارسال خروجی به کانال، `-(کانال)` را به انتهای دستور اضافه کنید:\n"
-                                  "- `بک-آپ-(https://example.com)-(کانال)`\n"
-                                  "- `بک-آپ-دانلود-(https://example.com/file.zip)-(کانال)`"
+                                      f"🆔 `{found_id}`"
                               )
                               rc.post_gh_comment(repo_full, issue_num, gh_token, issue_note)
                           break
@@ -1629,7 +1536,7 @@ jobs:
                   print(f"⌛ در مهلت پنج دقیقه‌ای شناسهٔ {destination_label} دریافت نشد.", flush=True)
               sys.exit(0)
 
-          if test5_match:
+          if test_route_match:
               if not bale_token:
                   err = "❌ سکرت `BALE_BOT_TOKEN` در مخزن تنظیم نشده است."
                   print(err, flush=True)
@@ -1649,8 +1556,8 @@ jobs:
               packet_results = []
               nonce = f"{int(time.time())}-{os.getpid()}"
 
-              for packet_no in range(1, 6):
-                  packet_text = f"تست5 پینگ {packet_no}/5 | شناسه {nonce}"
+              for packet_no in range(1, 21):
+                  packet_text = f"تست-مسیر پینگ {packet_no}/20 | شناسه {nonce}"
                   packet_started = time.monotonic()
                   try:
                       response = rc.bale_api_call_urllib(
@@ -1667,34 +1574,34 @@ jobs:
                           successes += 1
                           latencies_ms.append(elapsed_ms)
                           packet_results.append(f"#{packet_no}: موفق ({elapsed_ms:.1f} ms)")
-                          print(f"📡 تست5 پکت {packet_no}/5: پاسخ ACK دریافت شد — {elapsed_ms:.1f} ms", flush=True)
+                          print(f"📡 تست-مسیر پکت {packet_no}/20: پاسخ ACK دریافت شد — {elapsed_ms:.1f} ms", flush=True)
                       else:
                           packet_results.append(f"#{packet_no}: ناموفق (ACK نامعتبر)")
-                          print(f"📡 تست5 پکت {packet_no}/5: ACK نامعتبر", flush=True)
+                          print(f"📡 تست-مسیر پکت {packet_no}/20: ACK نامعتبر", flush=True)
                   except Exception as ex:
                       elapsed_ms = round((time.monotonic() - packet_started) * 1000, 1)
                       packet_results.append(f"#{packet_no}: ناموفق ({elapsed_ms:.1f} ms)")
-                      print(f"📡 تست5 پکت {packet_no}/5: خطا — {rc.mask_secrets(str(ex))}", flush=True)
-                  if packet_no < 5:
+                      print(f"📡 تست-مسیر پکت {packet_no}/20: خطا — {rc.mask_secrets(str(ex))}", flush=True)
+                  if packet_no < 20:
                       time.sleep(0.15)
 
-              success_rate = successes / 5.0
+              success_rate = successes / 20.0
+              loss_rate = (20 - successes) / 20.0
               if latencies_ms:
                   avg_ms = sum(latencies_ms) / len(latencies_ms)
                   max_ms = max(latencies_ms)
-                  mean_of_successes = sum(latencies_ms) / len(latencies_ms)
-                  variance = sum((value - mean_of_successes) ** 2 for value in latencies_ms) / len(latencies_ms)
-                  stability_ms = variance ** 0.5
+                  mean_of_successes = avg_ms
+                  jitter_ms = (sum(abs(latencies_ms[i] - latencies_ms[i - 1]) for i in range(1, len(latencies_ms))) / max(1, len(latencies_ms) - 1))
               else:
                   avg_ms = 0.0
                   max_ms = 0.0
-                  stability_ms = 0.0
+                  jitter_ms = 0.0
 
               latency_score = (
                   20 if avg_ms <= 250 else 16 if avg_ms <= 500 else 12 if avg_ms <= 1000 else 7 if avg_ms <= 2000 else 3
               ) if successes else 0
               stability_score = (
-                  10 if stability_ms <= 75 else 8 if stability_ms <= 150 else 5 if stability_ms <= 300 else 2
+                  10 if jitter_ms <= 75 else 8 if jitter_ms <= 150 else 5 if jitter_ms <= 300 else 2
               ) if successes else 0
               score = int(round((70 * success_rate) + latency_score + stability_score))
               score = max(0, min(100, score))
@@ -1702,13 +1609,14 @@ jobs:
 
               elapsed_total = time.monotonic() - started_ping
               report = (
-                  "🧪 **نتیجه تست5 — سنجش کیفیت ارتباط اکشنز و بله**\n"
+                  "🧪 **نتیجه تست-مسیر — سنجش کیفیت ارتباط اکشنز و بله**\n"
                   "━━━━━━━━━━━━━━━━━━━━\n"
                   f"📊 **نمره: {score}/100** | وضعیت کیفی: **{quality}**\n"
-                  f"✅ نرخ ACK موفق: **{successes}/5** ({success_rate * 100:.0f}٪)\n"
-                  f"⏱️ میانگین Round-Trip: **{avg_ms:.1f} ms**\n"
-                  f"📈 حداکثر تأخیر موفق: **{max_ms:.1f} ms**\n"
-                  f"🔄 انحراف تأخیر: **{stability_ms:.1f} ms**\n"
+                  f"✅ نرخ ACK موفق: **{successes}/20** ({success_rate * 100:.1f}٪)\n"
+                  f"📉 Loss: **{loss_rate * 100:.1f}٪**\n"
+                  f"⏱️ Avg Latency: **{avg_ms:.1f} ms**\n"
+                  f"🔄 Jitter: **{jitter_ms:.1f} ms**\n"
+                  f"📈 Max Latency: **{max_ms:.1f} ms**\n"
                   f"⌛ مدت کل سنجش: **{elapsed_total:.2f} ثانیه**\n\n"
                   "جزئیات پکت‌ها:\n" + "\n".join(f"• {item}" for item in packet_results)
               )
@@ -1727,7 +1635,7 @@ jobs:
                       pace=False
                   )
               except Exception as ex:
-                  print(f"⚠️ ارسال گزارش تست5 به پیوی ناموفق بود: {rc.mask_secrets(str(ex))}", flush=True)
+                  print(f"⚠️ ارسال گزارش تست-مسیر به پیوی ناموفق بود: {rc.mask_secrets(str(ex))}", flush=True)
               sys.exit(0)
 
           if test_bale_match:
@@ -1815,14 +1723,14 @@ jobs:
 
           if not (pattern_download or pattern_backup):
               print("ℹ️ هیچ الگوی دستوری شناسایی نشد.", flush=True)
-              if re.search(r"(بک[\s\-\u200c]*آپ|اکشنز[\s\-\u200c]*پاک|شناسه)", norm_text):
+              if re.search(r"(اسکرین[\s\-\u200c]*شات|دانلود|بک[\s\-\u200c]*آپ|اکشنز[\s\-\u200c]*پاک|شناسه)", norm_text):
                   hint_msg = (
                       "⚠️ **رفیق! فرمت دستور صحیح نیست**\n\n"
-                      "فرمت‌های مجاز نسخه ۳.۰:\n"
-                      "• `بک-آپ-(https://example.com)-(txt)`\n"
-                      "• `بک-آپ-(https://example.com(کل))-(کانال)`\n"
-                      "• `بک-آپ-دانلود-(https://example.com/file.zip)`\n"
-                      "• `شناسه-چت-بله` | `شناسه-کانال-بله` | `تست-بله` | `تست5` | `اکشنز-پاک`"
+                      "فرمت‌های مجاز نسخه ۴.۰:\n"
+                      "• `اسکرین-شات-(https://example.com)-(txt)`\n"
+                      "• `اسکرین-شات-(https://example.com(کل))-(کانال)`\n"
+                      "• `دانلود-(https://example.com/file.zip)-(txt)-(کانال)`\n"
+                      "• `شناسه-چت-بله` | `شناسه-کانال-بله` | `تست-مسیر` | `تست-بله` | `اکشنز-پاک`"
                   )
                   rc.report_to_targets(hint_msg, rc.get_runner_diagnostics(), is_issue, repo_full, issue_num, gh_token, configured_available_platforms(), creds)
               sys.exit(0)
@@ -1836,7 +1744,7 @@ jobs:
                   tail = text[first_close + 1:]
                   m_next = re.match(r"^\s*-\s*\(", tail)
                   if not m_next:
-                      return [], "", -1, "❌ بعد از `(بله)` باید کادر لینک‌ها بیاید؛ مثال: `بک-آپ-(بله)-(https://example.com)`"
+                      return [], "", -1, "❌ بعد از `(بله)` باید کادر لینک‌ها بیاید؛ مثال: `اسکرین-شات-(بله)-(https://example.com)`"
                   next_open = first_close + 1 + m_next.end() - 1
                   second_block, second_close = extract_paren_block_with_end(text, next_open)
                   if not second_block or second_close == -1:
@@ -1942,11 +1850,11 @@ jobs:
                   plat_str = "کانال بله" if use_channel else "چت بله"
                   rc.post_gh_comment(
                       repo_full, issue_num, gh_token,
-                      f"📥 **دستور دانلود دریافت شد رفیق! (Bale Bot 3.0)**\n\n"
+                      f"📥 **دستور دانلود دریافت شد رفیق! (Bale Bot 4.0)**\n\n"
                       f"📡 مقصد خروجی: **{plat_str}**\n"
                       f"🔢 تعداد لینک: {len(dl_urls)} مورد"
                       + (f" | پسوند ارسالی: `.{spoof_ext}`" if spoof_ext else "")
-                      + "\n⚙️ موتور ۳.۰ در حال اجراست..."
+                      + "\n⚙️ موتور ۴.۰ در حال اجراست..."
                   )
               sys.exit(0)
 
@@ -2018,7 +1926,7 @@ jobs:
                   active_targets,
                   creds,
                   (
-                      f"سلام رفیق! 👋 موتور تصویربرداری Bale Bot 3.0 روشن شد 🚀\n"
+                      f"سلام رفیق! 👋 موتور تصویربرداری Bale Bot 4.0 روشن شد 🚀\n"
                       f"📡 مقصد خروجی: {plat_str}\n"
                       + ("📢 فایل‌های خروجی به کانال ارسال می‌شوند؛ گزارش‌ها فقط در پیوی شما هستند.\n" if use_channel else "📬 تمام گزارش‌ها و فایل‌ها در پیوی شما ارسال می‌شوند.\n")
                       +
@@ -2049,7 +1957,7 @@ jobs:
               targets_summary = "\n".join([f"  • `{u['url']}`" + (" 🔍 *(کل)*" if u["crawl"] else " 📄") for u in parsed_urls])
               rc.post_gh_comment(
                   repo_full, issue_num, gh_token,
-                  f"🚀 **دستور دریافت شد رفیق! (Bale Bot 3.0)**\n\n"
+                  f"🚀 **دستور دریافت شد رفیق! (Bale Bot 4.0)**\n\n"
                   f"📡 **مقصد خروجی:** {plat_str}\n"
                   f"🎯 **لینک‌ها ({len(parsed_urls)} مورد):**\n{targets_summary}\n"
                   + (f"🎭 **پسوند ارسالی:** `.{spoof_ext}`\n" if spoof_ext else "")
@@ -2058,7 +1966,7 @@ jobs:
           PYTHON_EOF
 
       # ========================================================================
-      # مسیر دانلودر هوشمند پایدار ۳.۰ برای بله
+      # مسیر دانلودر هوشمند پایدار ۴.۰ برای بله
       # ========================================================================
       - name: "💾 آزادسازی فضای دیسک"
         id: disk-cleanup
@@ -2081,9 +1989,7 @@ jobs:
             /opt/microsoft \
             /usr/share/sbt \
             /usr/local/share/chromium \
-            /opt/google/chrome \
             /usr/lib/chromium \
-            /home/runner/.cache/ms-playwright \
             /home/runner/.cache/puppeteer
           do
             if [ -e "$path" ]; then
@@ -2091,7 +1997,6 @@ jobs:
               sudo rm -rf -- "$path"
             fi
           done
-          sudo rm -f -- /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser || true
           if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
             sudo docker system prune -af --volumes || true
           else
@@ -2139,12 +2044,13 @@ jobs:
             echo "Dynamic input cap after 10 GiB reserve: $DYNAMIC_CAP_BYTES bytes"
           } >> "$RUNNER_TEMP/disk_cleanup.log"
 
-      - name: "📦 آماده‌سازی موتور ۳.۰ (yt-dlp + ffmpeg + Google Chrome + RAR)"
+      - name: "📦 آماده‌سازی موتور ۴.۰ (yt-dlp + ffmpeg + Google Chrome + RAR)"
         if: steps.pre-auth.outputs.authorized == 'true' && env.SHOULD_RUN_DOWNLOADER == 'true'
         run: |
-          python -m pip install --upgrade --no-cache-dir --quiet --disable-pip-version-check requests playwright yt-dlp
+          python -m pip install --upgrade --no-cache-dir --quiet --disable-pip-version-check requests playwright beautifulsoup4 pillow
+          python -m pip install --upgrade --no-cache-dir https://github.com/yt-dlp/yt-dlp/archive/master.tar.gz
           if ! command -v google-chrome >/dev/null 2>&1 && [ ! -x /opt/google/chrome/chrome ]; then
-            playwright install --with-deps chrome || playwright install --with-deps chromium
+            python -m playwright install --with-deps chrome chromium
           fi
           MISSING_PKGS=""
           command -v xvfb-run >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS xvfb"
@@ -2158,7 +2064,7 @@ jobs:
             }
           fi
 
-      - name: "📥 اجرای موتور ۳.۰ (بله)"
+      - name: "📥 اجرای موتور ۴.۰ (بله)"
         if: steps.pre-auth.outputs.authorized == 'true' && env.SHOULD_RUN_DOWNLOADER == 'true'
         env:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
@@ -3511,7 +3417,7 @@ jobs:
 
                   startup_msg = (
                       "سلام رفیق! 👋\n"
-                      "موتور دانلودر پایدار هوشمند Bale Bot 3.0 روشن شد 🚀\n\n"
+                      "موتور دانلودر پایدار هوشمند Bale Bot 4.0 روشن شد 🚀\n\n"
                       "💻 **منابع سرور در لحظه شروع**\n"
                       "────────────────────\n"
                       f"📡 مقصد خروجی: {plat_str}\n"
@@ -3671,7 +3577,7 @@ jobs:
                       )
                   else:
                       report_msg = (
-                          "حله رفیق! کار دانلودر ۳.۰ با موفقیت تموم شد ✨📥\n"
+                          "حله رفیق! کار دانلودر ۴.۰ با موفقیت تموم شد ✨📥\n"
                           "────────────────────\n"
                           f"📦 لینک‌های موفق: {total_items_ok} از {len(urls)}\n"
                           f"🧩 کل پارت‌های ارسالی: {total_sent_parts} پارت\n"
@@ -3681,7 +3587,7 @@ jobs:
                       )
 
                   rc.report_to_targets(report_msg, diag_block, IS_ISSUE, REPO_FULL, ISSUE_NUM, GH_TOKEN, ACTIVE_TARGETS, CREDS)
-                  print("\n🏁 عملیات دانلودر ۳.۰ با پاک‌سازی امنیتی کامل پایان یافت.", flush=True)
+                  print("\n🏁 عملیات دانلودر ۴.۰ با پاک‌سازی امنیتی کامل پایان یافت.", flush=True)
                   sys.exit(0)
 
               except rc.AllPlatformsDisabledError as ap_err:
@@ -3736,14 +3642,14 @@ jobs:
           fi
 
       # ========================================================================
-      # مسیر اسکرین‌شات تمام‌صفحه پایدار ۳.۰ برای بله
+      # مسیر اسکرین‌شات تمام‌صفحه پایدار ۴.۰ برای بله
       # ========================================================================
-      - name: "📦 آماده‌سازی سریع موتور ۳.۰ (گوگل کروم)"
+      - name: "📦 آماده‌سازی سریع موتور ۴.۰ (گوگل کروم)"
         if: steps.pre-auth.outputs.authorized == 'true' && env.SHOULD_RUN_SCREENSHOT == 'true'
         run: |
-          pip install --quiet --disable-pip-version-check playwright beautifulsoup4 requests pillow
+          python -m pip install --upgrade --no-cache-dir --quiet --disable-pip-version-check playwright beautifulsoup4 requests pillow
           if ! command -v google-chrome >/dev/null 2>&1 && [ ! -x /opt/google/chrome/chrome ]; then
-            playwright install --with-deps chrome || playwright install --with-deps chromium
+            python -m playwright install --with-deps chrome chromium
           fi
           MISSING_PKGS=""
           command -v xvfb-run >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS xvfb"
@@ -3755,7 +3661,7 @@ jobs:
             }
           fi
 
-      - name: "🚀 اجرای موتور ۳.۰ (بله | کیفیت Ultra-HD + مدیریت چالش)"
+      - name: "🚀 اجرای موتور ۴.۰ (بله | کیفیت Ultra-HD + مدیریت چالش)"
         if: steps.pre-auth.outputs.authorized == 'true' && env.SHOULD_RUN_SCREENSHOT == 'true'
         env:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
@@ -4177,6 +4083,8 @@ jobs:
               stitched = Image.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
               max_drawn_y = 0
               prev_actual_y = -1
+              chunked_until_y = 0
+              TALL_CHUNK_HEIGHT = int(6000 * DEVICE_SCALE)
 
               try:
                   target_y = 0
@@ -4215,6 +4123,7 @@ jobs:
                       vp_bytes = await page.screenshot(full_page=False, type="png", timeout=20000)
                       with Image.open(BytesIO(vp_bytes)) as vp_src:
                           vp_img = vp_src.convert("RGB")
+                      del vp_bytes
                       try:
                           paste_y = int(actual_y * DEVICE_SCALE)
                           if paste_y < canvas_h:
@@ -4228,6 +4137,17 @@ jobs:
                               max_drawn_y = max(max_drawn_y, paste_y + avail_h)
                       finally:
                           vp_img.close()
+
+                      chunk_end_y = min(((paste_y // TALL_CHUNK_HEIGHT) + 1) * TALL_CHUNK_HEIGHT, canvas_h)
+                      if max_drawn_y >= chunk_end_y and chunked_until_y < chunk_end_y:
+                          chunk_img = stitched.crop((0, chunked_until_y, canvas_w, chunk_end_y))
+                          try:
+                              chunk_jpeg = encode_high_quality_jpeg(chunk_img)
+                          finally:
+                              chunk_img.close()
+                              chunk_jpeg = None
+                              gc.collect()
+                          chunked_until_y = chunk_end_y
 
                       await page.evaluate("""
                           () => {
@@ -4258,7 +4178,9 @@ jobs:
                   try:
                       if is_mostly_white_image(final_img, threshold=0.002):
                           return None
-                      return encode_high_quality_jpeg(final_img)
+                      jpeg_bytes = encode_high_quality_jpeg(final_img)
+                      gc.collect()
+                      return jpeg_bytes
                   finally:
                       if final_img is not stitched:
                           final_img.close()
@@ -4726,7 +4648,7 @@ jobs:
                           f"{fail_note}"
                       )
                   rc.report_to_targets(report_msg, diag_block, IS_ISSUE, REPO_FULL, ISSUE_NUM, GH_TOKEN, ACTIVE_TARGETS, CREDS)
-                  print("\n🏁 عملیات تصویربرداری ۳.۰ با موفقیت به پایان رسید.", flush=True)
+                  print("\n🏁 عملیات تصویربرداری ۴.۰ با موفقیت به پایان رسید.", flush=True)
 
               except rc.AllPlatformsDisabledError as ap_err:
                   tracker.stop()
@@ -4858,7 +4780,7 @@ jobs:
                       "Authorization": f"Bearer {token}",
                       "Accept": "application/vnd.github+json",
                       "Content-Type": "application/json",
-                      "User-Agent": "Bale-Bot-3.0",
+                      "User-Agent": "Bale-Bot-4.0",
                   },
                   method="POST",
               )
@@ -4890,8 +4812,8 @@ jobs:
           rm -rf -- shots_work downloader_work raw_downloads 2>/dev/null || true
           rm -f -- /tmp/bale_downloader.py /tmp/bale_engine.py /tmp/bale_common.py 2>/dev/null || true
           sync
-          echo "پاک‌سازی تضمینی بله بات ۳.۰ کامل شد؛ زمان باقیمانده تا حداکثر سقف Actions محفوظ است."
+          echo "پاک‌سازی تضمینی بله بات ۴.۰ کامل شد؛ زمان باقیمانده تا حداکثر سقف Actions محفوظ است."
 
       - name: "✅ پایان پردازش نهایی"
         if: steps.pre-auth.outputs.authorized == 'true' && (env.SHOULD_RUN_SCREENSHOT == 'true' || env.SHOULD_RUN_DOWNLOADER == 'true')
-        run: echo "عملیات Bale Bot 3.0 با موفقیت به پایان رسید."
+        run: echo "عملیات Bale Bot 4.0 با موفقیت به پایان رسید."

@@ -4,19 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       action_mode:
-        description: "نوع عملیات بله بات 4.0"
+        description: "🎯 انتخاب عملیات سریع یا اجرای دستی:"
         required: true
         type: choice
-        default: "شناسه-چت-بله"
+        default: "⚡ اجرای دستور از کادر متنی (پایین)"
         options:
-          - "اجرای فرمان متنی دلخواه (کادر زیر)"
-          - "شناسه-چت-بله"
-          - "شناسه-کانال-بله"
-          - "تست-مسیر"
-          - "تست-بله"
-          - "اکشنز-پاک"
+          - "⚡ اجرای دستور از کادر متنی (پایین)"
+          - "🆔 شناسه-چت-بله"
+          - "📢 شناسه-کانال-بله"
+          - "🧪 تست-مسیر (سنجش پینگ و پایداری)"
+          - "🔁 تست-بله (اکو پیام‌ها)"
+          - "🧹 اکشنز-پاک (حذف تاریخچه)"
       custom_command:
-        description: "فرمان دلخواه؛ اسکرین-شات-(https://example.com)-(کل) یا دانلود-(https://example.com/file.zip)-(txt)-(کانال)"
+        description: "🔗 کادر ورود لینک (اسکرین‌شات یا دانلود):"
         required: false
         type: string
         default: ""
@@ -1240,7 +1240,15 @@ jobs:
           else:
               custom_cmd = os.environ.get("CUSTOM_COMMAND", "").strip()
               action_mode = os.environ.get("ACTION_MODE", "").strip()
-              raw_text = custom_cmd or action_mode
+              mode_commands = {
+                  "⚡ اجرای دستور از کادر متنی (پایین)": "",
+                  "🆔 شناسه-چت-بله": "شناسه-چت-بله",
+                  "📢 شناسه-کانال-بله": "شناسه-کانال-بله",
+                  "🧪 تست-مسیر (سنجش پینگ و پایداری)": "تست-مسیر",
+                  "🔁 تست-بله (اکو پیام‌ها)": "تست-بله",
+                  "🧹 اکشنز-پاک (حذف تاریخچه)": "اکشنز-پاک",
+              }
+              raw_text = custom_cmd or mode_commands.get(action_mode, action_mode)
 
           norm_text = rc.normalize_text(raw_text).strip()
           print(f"📩 رویداد: {event_name} | شماره ایشو: {issue_num or '-'} | طول ورودی: {len(norm_text)}", flush=True)
@@ -2320,10 +2328,10 @@ jobs:
 
           def ensure_space_for_bytes(work_dir: Path, expected_file_bytes: int) -> int:
               global CLEANED_RUNNER_CACHES
-              needed = int(expected_file_bytes * 2.05) + SAFETY_RESERVE_BYTES
+              needed = int(expected_file_bytes * 1.05) + SAFETY_RESERVE_BYTES
               avail = shutil.disk_usage(work_dir).free
               if avail >= needed:
-                  return min(MAX_CAP_UPPER_BYTES, max(expected_file_bytes, int((avail - SAFETY_RESERVE_BYTES) / 2.05)))
+                  return min(MAX_CAP_UPPER_BYTES, max(expected_file_bytes, int(avail - SAFETY_RESERVE_BYTES)))
 
               same_dev_as_root = False
               try:
@@ -2341,7 +2349,7 @@ jobs:
                           subprocess.run(["sudo", "rm", "-rf", d], check=False)
 
               avail = shutil.disk_usage(work_dir).free
-              return min(MAX_CAP_UPPER_BYTES, max(0, int((avail - SAFETY_RESERVE_BYTES) / 2.05)))
+              return min(MAX_CAP_UPPER_BYTES, max(0, int(avail - SAFETY_RESERVE_BYTES)))
 
           def compute_current_cap(work_dir: Path) -> int:
               avail = shutil.disk_usage(work_dir).free
@@ -2351,7 +2359,7 @@ jobs:
                       reclaimable = measure_reclaimable_cache_bytes()
               except Exception:
                   pass
-              theoretical = int(max(0, (avail + reclaimable) - SAFETY_RESERVE_BYTES) / 2.05)
+              theoretical = int(max(0, (avail + reclaimable) - SAFETY_RESERVE_BYTES))
               if theoretical >= MAX_CAP_UPPER_BYTES:
                   return MAX_CAP_UPPER_BYTES
               return max(0, theoretical)

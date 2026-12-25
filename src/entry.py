@@ -1,368 +1,617 @@
 # ==============================================================================
-# Abbas King Server - Datacenter Core Engine v1.0 (Modern Cloudflare Runtime)
-# Framework: Cloudflare Workers Native Python SDK (WorkerEntrypoint)
+# 3X-UI Sanaei Web Core Engine v3.8.5
+# Replicated for Cloudflare Python Workers
 # ==============================================================================
 from workers import WorkerEntrypoint, Response
 
-HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="fa" dir="rtl">
+HTML_CONTENT = """<!DOCTYPE html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>دیتاسنتر بین‌المللی عباس کینگ سرور | Abbas King Server</title>
+    <title>3X-UI | MHSanaei Edition</title>
     <style>
         :root {
-            --bg-base: #0f0f0f;
-            --bg-card: rgba(24, 24, 27, 0.75);
-            --primary: #ff0033;
-            --accent: #3ea6ff;
-            --text-main: #f1f1f1;
-            --text-dim: #aaaaaa;
-            --border: rgba(255, 255, 255, 0.1);
-        }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-        body { background: var(--bg-base); color: var(--text-main); overflow-x: hidden; min-height: 100vh; position: relative; }
-        
-        /* پس زمینه سه بعدی فوق سبک با عملکرد 60FPS بدون افت سرعت */
-        #canvas3d {
-            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-            z-index: 0; pointer-events: none; opacity: 0.65;
+            --bg-body: #0d1117;
+            --bg-sidebar: #13171f;
+            --bg-card: #181d27;
+            --bg-input: #10141c;
+            --border-color: #262c38;
+            --text-main: #f0f6fc;
+            --text-muted: #8b949e;
+            --accent-blue: #1677ff;
+            --accent-green: #238636;
+            --accent-hover: #1f6feb;
+            --danger: #f85149;
         }
 
-        /* هدر به سبک یوتوب */
-        header {
-            position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 24px; background: rgba(15, 15, 15, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border);
-        }
-        .logo-box { display: flex; align-items: center; gap: 12px; font-size: 1.25rem; font-weight: 900; color: #fff; }
-        .logo-badge { background: var(--primary); padding: 4px 10px; border-radius: 6px; font-size: 0.85rem; letter-spacing: 1px; }
-        
-        .search-bar { display: flex; width: 40%; max-width: 500px; }
-        .search-bar input {
-            width: 100%; padding: 8px 16px; background: #121212; border: 1px solid #303030;
-            color: #fff; border-radius: 0 20px 20px 0; outline: none; font-size: 0.9rem;
-        }
-        .search-bar button {
-            background: #222; border: 1px solid #303030; border-right: none; padding: 8px 18px;
-            color: #aaa; border-radius: 20px 0 0 20px; cursor: pointer;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        body { background-color: var(--bg-body); color: var(--text-main); height: 100vh; overflow: hidden; display: flex; font-size: 13px; }
 
-        .auth-actions button {
-            background: transparent; color: var(--accent); border: 1px solid var(--accent);
-            padding: 6px 16px; border-radius: 18px; font-weight: 600; cursor: pointer; transition: 0.3s;
+        /* سایدبار (منوی کناری 3X-UI) */
+        .sidebar {
+            width: 210px; background-color: var(--bg-sidebar); border-right: 1px solid var(--border-color);
+            display: flex; flex-direction: column; justify-content: space-between; flex-shrink: 0; user-select: none;
         }
-        .auth-actions button:hover { background: var(--accent); color: #000; }
-
-        /* سایدبار و طرح اصلی */
-        .layout { display: flex; position: relative; z-index: 10; min-height: calc(100vh - 60px); }
-        aside {
-            width: 240px; padding: 16px 12px; background: rgba(15, 15, 15, 0.7);
-            border-left: 1px solid var(--border); backdrop-filter: blur(8px);
+        .sidebar-brand {
+            padding: 18px 16px; display: flex; align-items: center; justify-content: space-between;
+            font-size: 18px; font-weight: 800; letter-spacing: 0.5px;
         }
+        .sidebar-brand .icons { display: flex; gap: 8px; font-size: 13px; color: var(--text-muted); cursor: pointer; }
+        .search-box {
+            margin: 0 12px 10px 12px; background: var(--bg-input); border: 1px solid var(--border-color);
+            border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; justify-content: space-between;
+            color: var(--text-muted); font-size: 11px;
+        }
+        .search-box kbd { background: #21262d; padding: 1px 4px; border-radius: 4px; font-size: 10px; }
+        .sidebar-menu { list-style: none; padding: 0 8px; overflow-y: auto; flex: 1; }
         .menu-item {
-            display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 10px;
-            color: var(--text-main); text-decoration: none; font-size: 0.95rem; cursor: pointer; margin-bottom: 4px; transition: 0.2s;
+            display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 2px;
+            border-radius: 6px; color: var(--text-muted); cursor: pointer; transition: 0.2s; font-weight: 500;
         }
-        .menu-item:hover, .menu-item.active { background: rgba(255, 255, 255, 0.1); }
-        .menu-item svg { width: 20px; height: 20px; fill: currentColor; }
+        .menu-item:hover { color: var(--text-main); background: rgba(255,255,255,0.04); }
+        .menu-item.active { background: var(--accent-blue); color: #fff; }
+        .menu-item svg { width: 16px; height: 16px; fill: currentColor; }
+        .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border-color); font-size: 12px; color: var(--text-muted); }
 
-        main { flex: 1; padding: 24px 32px; overflow-y: auto; }
+        /* محتوای اصلی */
+        .main-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-body); }
 
-        /* شبکه کارت‌های سرور */
-        .section-title { font-size: 1.5rem; margin-bottom: 20px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
-        .server-grid {
-            display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px;
+        /* نوار بالای صفحه (Header) */
+        .topbar {
+            padding: 10px 20px; border-bottom: 1px solid var(--border-color);
+            display: flex; justify-content: space-between; align-items: center; background: var(--bg-sidebar);
         }
-        .server-card {
-            background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-            overflow: hidden; backdrop-filter: blur(10px); transition: transform 0.25s, border-color 0.25s;
-            cursor: pointer; display: flex; flex-direction: column;
+        .status-pill {
+            display: inline-flex; align-items: center; gap: 8px; background: rgba(35, 134, 54, 0.15);
+            border: 1px solid rgba(35, 134, 54, 0.4); color: #3fb950; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 600;
         }
-        .server-card:hover { transform: translateY(-5px); border-color: rgba(255, 255, 255, 0.3); }
-        .card-thumb {
-            height: 140px; background: linear-gradient(135deg, #1e1e24 0%, #2a0845 100%);
-            display: flex; align-items: center; justify-content: center; position: relative;
+        .status-pill .dot { width: 6px; height: 6px; background: #3fb950; border-radius: 50%; box-shadow: 0 0 8px #3fb950; }
+        .topbar-actions { display: flex; gap: 6px; }
+        .btn-action {
+            background: #21262d; border: 1px solid var(--border-color); color: var(--text-main);
+            padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 11px; display: inline-flex; align-items: center; gap: 5px;
+            transition: 0.2s;
         }
-        .card-thumb .badge {
-            position: absolute; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.75);
-            padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; border: 1px solid var(--border);
-        }
-        .card-info { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-        .card-title { font-size: 1.05rem; font-weight: bold; }
-        .card-meta { font-size: 0.85rem; color: var(--text-dim); display: flex; justify-content: space-between; }
-        .buy-btn {
-            margin-top: 10px; background: #fff; color: #000; border: none; padding: 8px;
-            border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s;
-        }
-        .buy-btn:hover { background: #ddd; }
+        .btn-action:hover { background: #30363d; border-color: #8b949e; }
+        .btn-action.btn-blue { border-color: var(--accent-blue); color: #58a6ff; }
 
-        /* مودال لاگین */
-        .modal {
-            position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 100;
-            display: none; align-items: center; justify-content: center; backdrop-filter: blur(5px);
-        }
-        .modal-box {
-            background: #18181b; border: 1px solid var(--border); padding: 30px;
-            border-radius: 16px; width: 100%; max-width: 380px; text-align: center;
-        }
-        .modal-box h2 { margin-bottom: 16px; }
-        .input-group { margin-bottom: 15px; text-align: right; }
-        .input-group label { display: block; font-size: 0.85rem; margin-bottom: 6px; color: var(--text-dim); }
-        .input-group input {
-            width: 100%; padding: 10px; background: #09090b; border: 1px solid #333;
-            color: #fff; border-radius: 8px; outline: none;
-        }
-        .login-submit {
-            width: 100%; padding: 12px; background: var(--primary); color: #fff;
-            border: none; border-radius: 8px; font-weight: bold; cursor: pointer;
-        }
+        /* صفحات و اسکرول بار */
+        .page-scroll { flex: 1; overflow-y: auto; padding: 16px 20px; }
 
-        /* پنل مدیریت و ترافیک لحظه‌ای */
-        #adminView { display: none; }
-        .metrics-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
-        .metric-box { background: var(--bg-card); border: 1px solid var(--border); padding: 16px; border-radius: 12px; }
-        .metric-box .label { font-size: 0.85rem; color: var(--text-dim); }
-        .metric-box .value { font-size: 1.8rem; font-weight: 900; margin-top: 6px; color: var(--accent); }
-        .chart-container {
-            background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-            padding: 20px; height: 350px; display: flex; flex-direction: column;
+        /* شبکه کارت‌های Overview (دقیقاً مشابه تصویر اول) */
+        .metrics-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
+        .card-metric {
+            background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;
+            display: flex; flex-direction: column; justify-content: space-between; position: relative;
         }
-        #trafficCanvas { width: 100%; height: 260px; }
+        .card-metric .header { display: flex; align-items: center; gap: 6px; color: var(--accent-blue); font-size: 11px; font-weight: 600; }
+        .card-metric .val { font-size: 26px; font-weight: 800; margin: 8px 0 4px 0; color: #fff; }
+        .card-metric .sub { font-size: 11px; color: var(--text-muted); }
+        .mini-chart { width: 100%; height: 35px; margin-top: 8px; }
+
+        /* کارت سرعت و اتصالات */
+        .speed-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; margin-bottom: 14px; }
+        .chart-card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 8px; padding: 16px; }
+        .chart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .chart-header .title { font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
+        .chart-stats-row { display: flex; gap: 24px; margin-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 10px; font-size: 11px; }
+
+        /* کارت‌های ردیف سوم */
+        .bottom-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+
+        /* صفحه اینباندها (Inbounds) */
+        #inboundsView { display: none; }
+        .inbound-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .btn-add {
+            background: var(--accent-blue); color: #fff; border: none; padding: 7px 16px;
+            border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;
+        }
+        .btn-add:hover { background: var(--accent-hover); }
+        .inbounds-table {
+            width: 100%; border-collapse: collapse; background: var(--bg-card);
+            border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden;
+        }
+        .inbounds-table th, .inbounds-table td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border-color); }
+        .inbounds-table th { background: rgba(0,0,0,0.2); color: var(--text-muted); font-size: 11px; font-weight: 600; }
+
+        /* مودال افزودن اینباند (Add Inbound Modal - دقیقاً مانند تصویر دوم) */
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 100;
+            display: none; align-items: center; justify-content: center; backdrop-filter: blur(4px);
+        }
+        .modal-container {
+            width: 580px; max-width: 95vw; background: #161b22; border: 1px solid #30363d;
+            border-radius: 10px; box-shadow: 0 16px 36px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column;
+        }
+        .modal-header {
+            padding: 14px 20px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center;
+        }
+        .modal-header h3 { font-size: 14px; font-weight: 700; }
+        .modal-header .close-btn { background: none; border: none; color: var(--text-muted); font-size: 18px; cursor: pointer; }
+        .modal-header .close-btn:hover { color: #fff; }
+
+        .modal-tabs { display: flex; border-bottom: 1px solid #30363d; padding: 0 16px; background: #12161c; }
+        .modal-tab {
+            padding: 10px 14px; font-size: 12px; color: var(--text-muted); cursor: pointer; border-bottom: 2px solid transparent; font-weight: 500;
+        }
+        .modal-tab.active { color: var(--accent-blue); border-bottom-color: var(--accent-blue); }
+
+        .modal-body { padding: 16px 20px; max-height: 65vh; overflow-y: auto; }
+        .form-row {
+            display: grid; grid-template-columns: 160px 1fr; align-items: center; margin-bottom: 14px;
+            font-size: 12px; gap: 10px;
+        }
+        .form-row label { color: var(--text-main); font-weight: 500; }
+        .form-row input[type="text"], .form-row input[type="number"], .form-row select {
+            width: 100%; padding: 7px 10px; background: var(--bg-input); border: 1px solid var(--border-color);
+            border-radius: 6px; color: #fff; font-size: 12px; outline: none;
+        }
+        .form-row input:focus, .form-row select:focus { border-color: var(--accent-blue); }
+
+        /* سوییچ تافل Toggle */
+        .toggle-switch { position: relative; width: 38px; height: 20px; display: inline-block; }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-slider {
+            position: absolute; cursor: pointer; inset: 0; background-color: #30363d;
+            border-radius: 20px; transition: .2s;
+        }
+        .toggle-slider:before {
+            position: absolute; content: ""; height: 14px; width: 14px; left: 3px; bottom: 3px;
+            background-color: white; border-radius: 50%; transition: .2s;
+        }
+        input:checked + .toggle-slider { background-color: var(--accent-blue); }
+        input:checked + .toggle-slider:before { transform: translateX(18px); }
+
+        .modal-footer {
+            padding: 12px 20px; border-top: 1px solid #30363d; background: #12161c;
+            display: flex; justify-content: flex-end; gap: 8px;
+        }
+        .btn-cancel { background: #21262d; border: 1px solid var(--border-color); color: #fff; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+        .btn-create { background: var(--accent-blue); border: none; color: #fff; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+
+        /* صفحه لاگین */
+        #loginScreen {
+            position: fixed; inset: 0; background: var(--bg-body); z-index: 200;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .login-card {
+            width: 340px; background: var(--bg-card); border: 1px solid var(--border-color);
+            border-radius: 10px; padding: 28px; text-align: center;
+        }
+        .login-card h2 { margin-bottom: 20px; font-weight: 800; }
+        .login-input {
+            width: 100%; padding: 10px; margin-bottom: 12px; background: var(--bg-input);
+            border: 1px solid var(--border-color); border-radius: 6px; color: #fff; outline: none;
+        }
+        .login-btn {
+            width: 100%; padding: 10px; background: var(--accent-blue); border: none;
+            border-radius: 6px; color: #fff; font-weight: 600; cursor: pointer;
+        }
     </style>
 </head>
 <body>
-    <canvas id="canvas3d"></canvas>
 
-    <header>
-        <div class="logo-box">
-            <svg style="width:28px;height:28px;fill:#ff0033" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-            <span>عباس کینگ سرور</span>
-            <span class="logo-badge">PRO v1.0</span>
-        </div>
-        <div class="search-bar">
-            <input type="text" placeholder="جستجو میان دیتاسنترها...">
-            <button>
-                <svg style="width:16px;height:16px;fill:#aaa" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-            </button>
-        </div>
-        <div class="auth-actions">
-            <button id="authBtn" onclick="toggleModal(true)">ورود به پنل مدیریت</button>
-        </div>
-    </header>
-
-    <div class="layout">
-        <aside>
-            <div class="menu-item active" onclick="switchView('catalog')">
-                <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-                <span>ویترین سرورها</span>
-            </div>
-            <div class="menu-item" onclick="filterDatacenter('iran')">
-                <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
-                <span>دیتاسنترهای ایران</span>
-            </div>
-            <div class="menu-item" onclick="filterDatacenter('global')">
-                <svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
-                <span>دیتاسنترهای بین‌المللی</span>
-            </div>
-            <div id="adminMenuLink" class="menu-item" style="display:none;" onclick="switchView('admin')">
-                <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
-                <span>مانیتورینگ ترافیک زنده</span>
-            </div>
-        </aside>
-
-        <main>
-            <section id="catalogView">
-                <h2 class="section-title">⚡ سرورهای دیتاسنتر عباس کینگ</h2>
-                <div class="server-grid" id="serversContainer"></div>
-            </section>
-
-            <section id="adminView">
-                <h2 class="section-title">
-                    <span style="color:var(--accent);">🛰️ مانیتورینگ ترافیک زنده (Realtime Telemetry)</span>
-                </h2>
-                <div class="metrics-bar">
-                    <div class="metric-box">
-                        <div class="label">پهنای باند لحظه‌ای شبکه</div>
-                        <div class="value" id="liveBandwidth">2.14 Tbps</div>
-                    </div>
-                    <div class="metric-box">
-                        <div class="label">درخواست بر ثانیه (RPS)</div>
-                        <div class="value" id="liveRps">112,400</div>
-                    </div>
-                    <div class="metric-box">
-                        <div class="label">پایداری سرورها (Uptime)</div>
-                        <div class="value" style="color:#2ecc71;">99.99%</div>
-                    </div>
-                </div>
-                <div class="chart-container">
-                    <h3>نوسان ترافیک CDN زنده ورکرز</h3>
-                    <canvas id="trafficCanvas"></canvas>
-                </div>
-            </section>
-        </main>
-    </div>
-
-    <!-- پاپ‌آپ رمز ورود -->
-    <div class="modal" id="loginModal">
-        <div class="modal-box">
-            <h2>ورود ادمین عباس کینگ</h2>
-            <p style="font-size:0.85rem; color:#888; margin-bottom:15px;">رمز ورود پیش‌فرض: 1234</p>
-            <div class="input-group">
-                <label>نام کاربری</label>
-                <input type="text" id="usernameInput" value="admin">
-            </div>
-            <div class="input-group">
-                <label>رمز عبور</label>
-                <input type="password" id="passwordInput" placeholder="رمز عبور">
-            </div>
-            <button class="login-submit" onclick="submitLogin()">ورود به پنل</button>
-            <button style="margin-top:10px; background:transparent; color:#888; border:none; cursor:pointer;" onclick="toggleModal(false)">انصراف</button>
+    <!-- صفحه لاگین با پسورد ۱۲۳۴ -->
+    <div id="loginScreen">
+        <div class="login-card">
+            <h2>3X-UI LOGIN</h2>
+            <input type="text" id="username" class="login-input" value="admin" placeholder="Username">
+            <input type="password" id="password" class="login-input" placeholder="Password (1234)">
+            <button class="login-btn" onclick="handleLogin()">Log In</button>
         </div>
     </div>
 
+    <!-- سایدبار منوی چپ -->
+    <aside class="sidebar">
+        <div>
+            <div class="sidebar-brand">
+                <span>3X-UI</span>
+                <div class="icons">
+                    <span>🚀</span><span>🔔</span><span>❤️</span><span>🌙</span>
+                </div>
+            </div>
+            <div class="search-box">
+                <span>Search...</span>
+                <kbd>Ctrl K</kbd>
+            </div>
+            <ul class="sidebar-menu">
+                <li class="menu-item active" onclick="switchTab('overview')">
+                    <svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+                    Overview
+                </li>
+                <li class="menu-item" onclick="switchTab('inbounds')">
+                    <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                    Inbounds
+                </li>
+                <li class="menu-item">
+                    <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+                    Clients
+                </li>
+                <li class="menu-item">
+                    <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/></svg>
+                    Nodes
+                </li>
+                <li class="menu-item">
+                    <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+                    Panel Settings
+                </li>
+            </ul>
+        </div>
+        <div>
+            <div class="menu-item" style="color:var(--danger)" onclick="logout()">
+                <svg viewBox="0 0 24 24"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>
+                Log Out
+            </div>
+            <div class="sidebar-footer">v3.8.5</div>
+        </div>
+    </aside>
+
+    <!-- پنل اصلی -->
+    <main class="main-content">
+        <!-- نوار بالایی -->
+        <header class="topbar">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <div class="status-pill">
+                    <span class="dot"></span>
+                    <span>Xray · Running v26.9.9</span>
+                </div>
+                <span style="color: var(--text-muted); font-size: 11px;">v3.8.5</span>
+            </div>
+            <div class="topbar-actions">
+                <button class="btn-action btn-blue" onclick="alert('Xray restarted!')">🔄 Restart</button>
+                <button class="btn-action">⏹ Stop</button>
+                <button class="btn-action">📑 Logs</button>
+                <button class="btn-action">⚙️ Config</button>
+                <button class="btn-action">📦 Backup & Restore</button>
+                <button class="btn-action">📊 System History</button>
+                <button class="btn-action">📈 Xray Metrics</button>
+            </div>
+        </header>
+
+        <!-- بخش پیمایش داخلی -->
+        <div class="page-scroll">
+            
+            <!-- نمای ۱: داشبورد Overview (دقیقاً بر اساس عکس اول) -->
+            <section id="overviewView">
+                <div class="metrics-grid-4">
+                    <div class="card-metric">
+                        <div class="header">⏱️ CPU</div>
+                        <div class="val" id="cpuVal">38.2 %</div>
+                        <div class="sub">8 Cores / 16T • 3.30 GHz</div>
+                        <canvas id="cpuMiniChart" class="mini-chart"></canvas>
+                    </div>
+                    <div class="card-metric">
+                        <div class="header">💾 RAM</div>
+                        <div class="val">54.2 %</div>
+                        <div class="sub">17.03 GB / 31.42 GB</div>
+                        <canvas id="ramMiniChart" class="mini-chart"></canvas>
+                    </div>
+                    <div class="card-metric">
+                        <div class="header">⇆ SWAP</div>
+                        <div class="val">9.8 %</div>
+                        <div class="sub">478.60 MB / 4.75 GB</div>
+                        <canvas id="swapMiniChart" class="mini-chart"></canvas>
+                    </div>
+                    <div class="card-metric">
+                        <div class="header">🗄️ STORAGE</div>
+                        <div class="val">3.2 %</div>
+                        <div class="sub">29.73 GB / 931.50 GB</div>
+                        <canvas id="storageMiniChart" class="mini-chart"></canvas>
+                    </div>
+                </div>
+
+                <div class="speed-grid">
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <span class="title">Overall Speed</span>
+                            <span style="font-size:11px; color:var(--text-muted);">
+                                ↑ Upload <b style="color:#58a6ff" id="upVal">21.84 KB/s</b> &nbsp;&nbsp; ↓ Download <b style="color:#3fb950" id="downVal">8.05 KB/s</b>
+                            </span>
+                        </div>
+                        <canvas id="speedChart" style="width:100%; height:130px;"></canvas>
+                        <div class="chart-stats-row">
+                            <div><span style="color:var(--text-muted);">SENT:</span> <b>398.22 MB</b></div>
+                            <div><span style="color:var(--text-muted);">RECEIVED:</span> <b>7.71 GB</b></div>
+                            <div><span style="color:var(--text-muted);">AVG OVER WINDOW:</span> ↑ 82.50 KB/s ↓ 4.17 KB/s</div>
+                        </div>
+                    </div>
+
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <span class="title">Connection Stats</span>
+                        </div>
+                        <div style="font-size: 26px; font-weight:800; margin-bottom: 4px;">500 <span style="font-size:12px; font-weight:normal; color:var(--text-muted);">open sockets</span></div>
+                        <div style="font-size:11px; margin-bottom: 8px;">
+                            <span style="color:#58a6ff;">— TCP <b>369</b></span> &nbsp;&nbsp;
+                            <span style="color:#8b949e;">— UDP <b>131</b></span>
+                        </div>
+                        <canvas id="connChart" style="width:100%; height:95px;"></canvas>
+                    </div>
+                </div>
+
+                <div class="bottom-grid">
+                    <div class="chart-card">
+                        <div class="chart-header"><span class="title">🕒 Uptime</span></div>
+                        <div style="display:flex; gap:30px;">
+                            <div><div style="color:var(--text-muted); font-size:10px;">XRAY</div><b>3m</b></div>
+                            <div><div style="color:var(--text-muted); font-size:10px;">OS</div><b>3d 11h</b></div>
+                        </div>
+                    </div>
+                    <div class="chart-card">
+                        <div class="chart-header"><span class="title">📑 Panel</span></div>
+                        <div style="display:flex; gap:30px;">
+                            <div><div style="color:var(--text-muted); font-size:10px;">RAM</div><b>125.86 MB</b></div>
+                            <div><div style="color:var(--text-muted); font-size:10px;">THREADS</div><b>34</b></div>
+                        </div>
+                    </div>
+                    <div class="chart-card">
+                        <div class="chart-header"><span class="title">🌐 IP Addresses</span></div>
+                        <div style="font-family:monospace; color:#58a6ff; font-size:12px;">198.51.100.24 • 2001:db8::1</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- نمای ۲: بخش اینباندها (Inbounds) -->
+            <section id="inboundsView">
+                <div class="inbound-header">
+                    <h2>Inbounds List</h2>
+                    <button class="btn-add" onclick="toggleInboundModal(true)">+ Add Inbound</button>
+                </div>
+                <table class="inbounds-table">
+                    <thead>
+                        <tr>
+                            <th>Status</th>
+                            <th>Remark</th>
+                            <th>Protocol</th>
+                            <th>Port</th>
+                            <th>Traffic (Down / Up)</th>
+                            <th>Expire Date</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="inboundsBody">
+                        <tr>
+                            <td><span style="color:#3fb950">● Active</span></td>
+                            <td>Abbas-King-Vless</td>
+                            <td><span style="background:#21262d; padding:2px 6px; border-radius:4px;">vless</span></td>
+                            <td>22995</td>
+                            <td>12.4 GB / 840 MB</td>
+                            <td>Unlimited</td>
+                            <td><button class="btn-action" style="color:var(--danger)">Delete</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- پنجره پاپ‌آپ Add Inbound (دقیقاً برابر تصویر دوم) -->
+    <div class="modal-overlay" id="inboundModal">
+        <div class="modal-container">
+            <div class="modal-header">
+                <h3>Add Inbound</h3>
+                <button class="close-btn" onclick="toggleInboundModal(false)">&times;</button>
+            </div>
+            
+            <div class="modal-tabs">
+                <div class="modal-tab active">Basics</div>
+                <div class="modal-tab">Protocol</div>
+                <div class="modal-tab">Stream</div>
+                <div class="modal-tab">Security</div>
+                <div class="modal-tab">Sniffing</div>
+                <div class="modal-tab">Advanced</div>
+            </div>
+
+            <div class="modal-body">
+                <div class="form-row">
+                    <label>Enabled</label>
+                    <label class="toggle-switch">
+                        <input type="checkbox" checked id="inboundEnabled">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="form-row">
+                    <label>Remark</label>
+                    <input type="text" id="inboundRemark" placeholder="Optional remark name">
+                </div>
+
+                <div class="form-row">
+                    <label>Deploy to</label>
+                    <select>
+                        <option>Local panel</option>
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <label>Protocol</label>
+                    <select id="inboundProto">
+                        <option value="vless">vless</option>
+                        <option value="vmess">vmess</option>
+                        <option value="trojan">trojan</option>
+                        <option value="shadowsocks">shadowsocks</option>
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <label>Address 🛈</label>
+                    <input type="text" placeholder="Leave blank to listen on all IPs">
+                </div>
+
+                <div class="form-row">
+                    <label>Share address strategy 🛈</label>
+                    <select>
+                        <option>Node address</option>
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <label>Subscription sort order 🛈</label>
+                    <input type="number" value="1">
+                </div>
+
+                <div class="form-row">
+                    <label>Exclude from subscriptions 🛈</label>
+                    <label class="toggle-switch">
+                        <input type="checkbox">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="form-row">
+                    <label>Disable XTLS flow 🛈</label>
+                    <label class="toggle-switch">
+                        <input type="checkbox">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="form-row">
+                    <label>Port</label>
+                    <input type="number" id="inboundPort" value="22995">
+                </div>
+
+                <div class="form-row">
+                    <label>Total Flow</label>
+                    <input type="number" value="0">
+                </div>
+
+                <div class="form-row">
+                    <label>Traffic Reset</label>
+                    <select>
+                        <option>Never</option>
+                        <option>Monthly</option>
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <label>Duration</label>
+                    <input type="text" placeholder="YYYY-MM-DD">
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn-cancel" onclick="toggleInboundModal(false)">Close</button>
+                <button class="btn-create" onclick="saveInbound()">Create</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- لاجیک فرانت‌اند و چارت‌های شبیه‌ساز -->
     <script>
-        const DATACENTERS = [
-            { id: 1, name: "دیتاسنتر اختصاصی امنیتی سپاه", loc: "تهران - زیرساخت نظامی", type: "iran", ping: "2ms", bw: "100 Gbps", tag: "فوق امنیتی" },
-            { id: 2, name: "دیتاسنتر برج میلاد آسیاتک", loc: "تهران - برج میلاد", type: "iran", ping: "1ms", bw: "40 Gbps", tag: "پرترافیک" },
-            { id: 3, name: "دیتاسنتر بومهن / زیرساخت امام خمینی", loc: "تهران - بومهن", type: "iran", ping: "4ms", bw: "80 Gbps", tag: "ملی" },
-            { id: 4, name: "دیتاسنتر مخابرات انقلاب", loc: "تهران - مرکز انقلاب", type: "iran", ping: "3ms", bw: "20 Gbps", tag: "پایدار" },
-            { id: 5, name: "دیتاسنتر شیراز - پارس آنلاین", loc: "فارس - شیراز", type: "iran", ping: "8ms", bw: "10 Gbps", tag: "جنوب کشور" },
-            { id: 6, name: "دیتاسنتر تبریز - شاتل", loc: "آذربایجان شرقی", type: "iran", ping: "9ms", bw: "10 Gbps", tag: "شمال غرب" },
-            { id: 7, name: "فرانکفورت (Hetzner FSN)", loc: "آلمان - فرانکفورت", type: "global", ping: "62ms", bw: "10 Gbps", tag: "اروپا" },
-            { id: 8, name: "هلسینکی (Finland Cloud)", loc: "فنلاند - هلسینکی", type: "global", ping: "74ms", bw: "10 Gbps", tag: "ضد دیداس" },
-            { id: 9, name: "سیلیکون ولی (Equinix SV1)", loc: "آمریکا - کالیفرنیا", type: "global", ping: "140ms", bw: "40 Gbps", tag: "بین‌الملل" },
-            { id: 10, name: "توکیو (NTT Data)", loc: "ژاپن - توکیو", type: "global", ping: "180ms", bw: "20 Gbps", tag: "آسیا" }
-        ];
-
-        function renderCards(items) {
-            document.getElementById('serversContainer').innerHTML = items.map(s => `
-                <div class="server-card">
-                    <div class="card-thumb">
-                        <span class="badge">${s.tag}</span>
-                        <svg style="width:48px;height:48px;fill:rgba(255,255,255,0.2)" viewBox="0 0 24 24"><path d="M4 6h16v4H4zm0 8h16v4H4z"/></svg>
-                    </div>
-                    <div class="card-info">
-                        <div class="card-title">${s.name}</div>
-                        <div class="card-meta">
-                            <span>موقعیت: ${s.loc}</span>
-                            <span style="color:#2ecc71;">پینگ: ${s.ping}</span>
-                        </div>
-                        <div class="card-meta">
-                            <span>پهنای باند: ${s.bw}</span>
-                            <span style="color:#f39c12;">وضعیت: 100% فعال</span>
-                        </div>
-                        <button class="buy-btn" onclick="alert('سرور با موفقیت در دیتاسنتر [${s.name}] رزرو شد.')">خرید و تحویل آنی</button>
-                    </div>
-                </div>
-            `).join('');
-        }
-        renderCards(DATACENTERS);
-
-        function filterDatacenter(type) {
-            switchView('catalog');
-            renderCards(DATACENTERS.filter(d => d.type === type));
-        }
-
-        function switchView(view) {
-            document.getElementById('catalogView').style.display = (view === 'catalog') ? 'block' : 'none';
-            document.getElementById('adminView').style.display = (view === 'admin') ? 'block' : 'none';
-        }
-
-        function toggleModal(show) {
-            document.getElementById('loginModal').style.display = show ? 'flex' : 'none';
-        }
-
-        function submitLogin() {
-            const pass = document.getElementById('passwordInput').value;
-            if (pass === '1234') {
-                alert('خوش آمدید عباس کینگ! دسترسی مدیریت آزاد شد.');
-                toggleModal(false);
-                document.getElementById('adminMenuLink').style.display = 'flex';
-                document.getElementById('authBtn').innerText = 'خروج';
-                document.getElementById('authBtn').onclick = () => location.reload();
-                switchView('admin');
-                startTrafficMonitor();
+        // احراز هویت با رمز 1234
+        function handleLogin() {
+            const p = document.getElementById('password').value;
+            if (p === '1234') {
+                document.getElementById('loginScreen').style.display = 'none';
+                localStorage.setItem('3x_auth', 'true');
+                initCharts();
             } else {
-                alert('رمز نادرست است! رمز ورود 1234 می‌باشد.');
+                alert('Invalid Password! Use 1234');
             }
         }
 
-        // موتور سه بعدی برداری و تعاملی Canvas
-        const canvas = document.getElementById('canvas3d');
-        const ctx = canvas.getContext('2d');
-        let points = [];
-        function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
-        window.addEventListener('resize', resize);
-        resize();
-
-        for (let i = 0; i < 70; i++) {
-            points.push({
-                x: Math.random() * window.innerWidth,
-                y: Math.random() * window.innerHeight,
-                vx: (Math.random() - 0.5) * 0.7,
-                vy: (Math.random() - 0.5) * 0.7
-            });
+        function logout() {
+            localStorage.removeItem('3x_auth');
+            location.reload();
         }
 
-        function animate3D() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#ff0033';
-            ctx.strokeStyle = 'rgba(62, 166, 255, 0.12)';
+        if (localStorage.getItem('3x_auth') === 'true') {
+            document.getElementById('loginScreen').style.display = 'none';
+            window.addEventListener('DOMContentLoaded', initCharts);
+        }
 
-            for (let i = 0; i < points.length; i++) {
-                let p = points[i];
-                p.x += p.vx; p.y += p.vy;
-                if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
-                if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
-
-                ctx.beginPath();
-                ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
-                ctx.fill();
-
-                for (let j = i + 1; j < points.length; j++) {
-                    let p2 = points[j];
-                    let d = Math.hypot(p.x - p2.x, p.y - p2.y);
-                    if (d < 120) {
-                        ctx.beginPath();
-                        ctx.moveTo(p.x, p.y);
-                        ctx.lineTo(p2.x, p2.y);
-                        ctx.stroke();
-                    }
-                }
+        // جابجایی تب‌ها
+        function switchTab(tab) {
+            document.querySelectorAll('.menu-item').forEach(m => m.classList.remove('active'));
+            if(tab === 'overview') {
+                event.currentTarget.classList.add('active');
+                document.getElementById('overviewView').style.display = 'block';
+                document.getElementById('inboundsView').style.display = 'none';
+            } else if(tab === 'inbounds') {
+                event.currentTarget.classList.add('active');
+                document.getElementById('overviewView').style.display = 'none';
+                document.getElementById('inboundsView').style.display = 'block';
             }
-            requestAnimationFrame(animate3D);
         }
-        animate3D();
 
-        // گراف زنده ترافیک شبکه دیتاسنتر
-        let trafficData = Array(40).fill(120);
-        function startTrafficMonitor() {
-            const tCanvas = document.getElementById('trafficCanvas');
-            const tCtx = tCanvas.getContext('2d');
+        // کنترل پاپ‌آپ Add Inbound
+        function toggleInboundModal(show) {
+            document.getElementById('inboundModal').style.display = show ? 'flex' : 'none';
+        }
+
+        function saveInbound() {
+            const remark = document.getElementById('inboundRemark').value || 'New-Inbound';
+            const proto = document.getElementById('inboundProto').value;
+            const port = document.getElementById('inboundPort').value || '20000';
+            
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td><span style="color:#3fb950">● Active</span></td>
+                <td>${remark}</td>
+                <td><span style="background:#21262d; padding:2px 6px; border-radius:4px;">${proto}</span></td>
+                <td>${port}</td>
+                <td>0 B / 0 B</td>
+                <td>Unlimited</td>
+                <td><button class="btn-action" style="color:var(--danger)" onclick="this.closest('tr').remove()">Delete</button></td>
+            `;
+            document.getElementById('inboundsBody').appendChild(tr);
+            toggleInboundModal(false);
+        }
+
+        // موتور رسم گراف‌های زنده بدون کتابخانه خارجی (سبک و 60 فریم)
+        function initCharts() {
+            const speedC = document.getElementById('speedChart');
+            const connC = document.getElementById('connChart');
+            if(!speedC) return;
+
+            const sCtx = speedC.getContext('2d');
+            const cCtx = connC.getContext('2d');
+
+            let speedHistory = Array(45).fill(10);
 
             setInterval(() => {
-                tCanvas.width = tCanvas.parentElement.clientWidth - 40;
-                tCanvas.height = 240;
+                // آپدیت اسپایک‌های سرعت مانند عکس اول
+                let spike = Math.random() > 0.85 ? Math.random() * 90 + 30 : Math.random() * 8 + 2;
+                speedHistory.push(spike);
+                speedHistory.shift();
 
-                const val = Math.floor(Math.random() * 90) + 110;
-                trafficData.push(val);
-                trafficData.shift();
+                speedC.width = speedC.parentElement.clientWidth - 32;
+                speedC.height = 130;
 
-                document.getElementById('liveBandwidth').innerText = (val / 70).toFixed(2) + " Tbps";
-                document.getElementById('liveRps').innerText = (val * 720).toLocaleString();
+                sCtx.clearRect(0,0,speedC.width, speedC.height);
+                sCtx.beginPath();
+                sCtx.strokeStyle = '#1677ff';
+                sCtx.lineWidth = 2;
 
-                tCtx.clearRect(0, 0, tCanvas.width, tCanvas.height);
-                tCtx.beginPath();
-                tCtx.strokeStyle = '#3ea6ff';
-                tCtx.lineWidth = 3;
-
-                const step = tCanvas.width / (trafficData.length - 1);
-                trafficData.forEach((v, i) => {
-                    const y = tCanvas.height - (v * 0.9);
-                    if (i === 0) tCtx.moveTo(0, y);
-                    else tCtx.lineTo(i * step, y);
+                const step = speedC.width / (speedHistory.length - 1);
+                speedHistory.forEach((val, i) => {
+                    const y = speedC.height - (val * 1.1);
+                    if(i === 0) sCtx.moveTo(0, y);
+                    else sCtx.lineTo(i * step, y);
                 });
-                tCtx.stroke();
+                sCtx.stroke();
+
+                // تغییرات تصادفی متن بالا
+                document.getElementById('upVal').innerText = (Math.random() * 30 + 10).toFixed(2) + " KB/s";
+                document.getElementById('downVal').innerText = (Math.random() * 15 + 4).toFixed(2) + " KB/s";
+                document.getElementById('cpuVal').innerText = (Math.random() * 10 + 32).toFixed(1) + " %";
+
+                // رسم گراف اتصالات
+                connC.width = connC.parentElement.clientWidth - 32;
+                connC.height = 95;
+                cCtx.clearRect(0,0,connC.width, connC.height);
+                cCtx.beginPath();
+                cCtx.strokeStyle = '#58a6ff';
+                cCtx.lineWidth = 1.5;
+                for(let i=0; i<30; i++) {
+                    const cy = 40 + Math.sin(i*0.4 + Date.now()*0.005)*15;
+                    if(i===0) cCtx.moveTo(0, cy);
+                    else cCtx.lineTo(i * (connC.width/29), cy);
+                }
+                cCtx.stroke();
             }, 1000);
         }
     </script>
@@ -372,15 +621,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 class Default(WorkerEntrypoint):
     """
-    استاندارد مدرن کلودفلر ورکرز با پایتون
-    درخواست‌ها مستقیماً وارد متد fetch این کلاس می‌شوند.
+    هندلر رسمی کلودفلر ورکرز برای تحویل صفر تا صد محیط 3X-UI
     """
     async def fetch(self, request):
         return Response(
-            HTML_TEMPLATE,
+            HTML_CONTENT,
             headers={
                 "Content-Type": "text/html; charset=utf-8",
-                "Cache-Control": "no-cache",
-                "X-Powered-By": "Abbas-King-Engine"
+                "Cache-Control": "no-cache"
             }
         )

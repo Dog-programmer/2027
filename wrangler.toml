@@ -1,0 +1,8 @@
+name = "2027"
+main = "src/entry.py"
+
+# تنظیم تاریخ به جدیدترین نسخه فعال ران‌تایم ورکرز
+compatibility_date = "2026-12-01"
+
+# فعال‌سازی قابلیت‌های مدرن پایتون
+compatibility_flags = ["python_workers"]

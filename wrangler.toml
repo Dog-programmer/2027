@@ -1,8 +1,0 @@
-name = "2027"
-main = "src/entry.py"
-
-# تنظیم تاریخ ران‌تایم ورکرز
-compatibility_date = "2026-12-01"
-
-# فعال‌سازی پایتون + حل خطای ModuleNotFoundError
-compatibility_flags = ["python_workers", "disable_python_external_sdk"]

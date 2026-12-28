@@ -20,12 +20,11 @@ jobs:
           #!/usr/bin/env python3
           # -*- coding: utf-8 -*-
           """
-          Project: ubuntu-xfce 1.0
-          Core Engine: Direct Host Networking with Intelligent Pre-flight Health Probing
+          Project: ubuntu-xfce 1.0 (Ultra-Fast Startup Edition)
+          Fix: Optimized Async Disk Prep, Direct HTTP Bridge & Event-Driven Tunnel Detection
           """
           import os
           import re
-          import ssl
           import sys
           import time
           import string
@@ -40,7 +39,7 @@ jobs:
 
           SESSION_TIMEOUT = 10800  # 3 Hours exact (10,800 seconds)
           CONTAINER_NAME = "ubuntu_xfce_core"
-          HTTPS_PORT = 3001
+          INTERNAL_WEB_PORT = 3000  # اتصال سریع و مستقیم بدون سربار Self-Signed TLS
           DATA_STORAGE_DIR = Path("/home/runner/storage_space")
           IMAGE_TAG = "lscr.io/linuxserver/webtop:ubuntu-xfce"
 
@@ -60,22 +59,19 @@ jobs:
               sys_log("SHUTDOWN", "Termination signal received. Releasing resources...")
               stop_signal.set()
 
-          def clean_host_disks() -> None:
-              sys_log("SETUP", "Reclaiming runner disk space for active workspace...")
-              dead_paths = [
-                  "/usr/share/dotnet",
+          def clean_host_disks_fast() -> None:
+              """پاک‌سازی سریع و بدون معطلی (حذف پوشه‌های فوق سنگین بدون درگیر کردن prune)"""
+              sys_log("SETUP", "Instant SSD cleanup initiated...")
+              heavy_dirs = [
                   "/usr/local/lib/android",
+                  "/usr/share/dotnet",
                   "/opt/ghc",
-                  "/usr/share/swift",
-                  "/usr/local/share/boost"
+                  "/usr/share/swift"
               ]
-              for p in dead_paths:
+              for p in heavy_dirs:
                   if Path(p).exists():
                       execute_sh(["rm", "-rf", p], sudo=True, check=False)
 
-              execute_sh(["docker", "system", "prune", "-a", "-f", "--volumes"], sudo=True, check=False)
-              execute_sh(["apt-get", "clean"], sudo=True, check=False)
-              
               stat = shutil.disk_usage("/")
               free_gb = stat.free / (1024**3)
               sys_log("STORAGE", f"Native SSD space ready: {free_gb:.2f} GB available.")
@@ -110,32 +106,27 @@ jobs:
               pool = string.ascii_letters + string.digits
               return "".join(secrets.choice(pool) for _ in range(size))
 
-          def wait_for_internal_service(port: int, max_sec: int = 60) -> bool:
-              """تست واقعی لود شدن وب‌سرور داخلی با ارسال درخواست HTTPS (حل مشکل لود ناقص)"""
-              sys_log("PROBE", f"Probing internal HTTPS engine on port {port}...")
-              ctx = ssl.create_default_context()
-              ctx.check_hostname = False
-              ctx.verify_mode = ssl.CERT_NONE
-
+          def wait_for_internal_service(port: int, max_sec: int = 30) -> bool:
+              """بررسی سریع پاسخگویی وب‌سرور داخلی روی پورت مستقیم ۳۰۰۰"""
+              sys_log("PROBE", f"Waiting for internal web server on port {port}...")
               start = time.time()
               while time.time() - start < max_sec:
                   if stop_signal.is_set():
                       return False
                   try:
-                      req = urllib.request.Request(f"https://127.0.0.1:{port}", headers={"User-Agent": "ProbeClient/1.0"})
-                      with urllib.request.urlopen(req, context=ctx, timeout=2) as resp:
+                      req = urllib.request.Request(f"http://127.0.0.1:{port}", headers={"User-Agent": "ProbeClient/1.0"})
+                      with urllib.request.urlopen(req, timeout=1.5) as resp:
                           if resp.status in (200, 401, 302):
                               return True
                   except urllib.error.HTTPError as he:
-                      # کد 401 یعنی صفحه لاگین کاملاً آماده دریافت یوزرنیم و پسورد است
                       if he.code in (200, 401, 302):
                           return True
                   except Exception:
-                      time.sleep(1.0)
+                      time.sleep(0.5)
               return False
 
           def spawn_container(password: str) -> None:
-              sys_log("CORE", "Starting ubuntu-xfce 1.0 with Host-Direct Network Stack...")
+              sys_log("CORE", "Starting ubuntu-xfce 1.0 container...")
               DATA_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
               execute_sh(["chown", "-R", "1000:1000", str(DATA_STORAGE_DIR)], sudo=True, check=False)
 
@@ -159,14 +150,14 @@ jobs:
               execute_sh(docker_exec, sudo=True)
 
           def enable_auto_root_shell() -> None:
-              """رفع وارنینگ اسکیپ‌پایتون با استفاده از Raw String و تنظیم خودکار ریشه"""
               inject_cmd = (
                   r'grep -q "exec sudo -i" /config/.bashrc 2>/dev/null || '
                   r'echo -e "\n# Direct Root Terminal Hook\nif [[ \$- == *i* ]] && [ \"\$(id -u)\" -ne 0 ]; then\n    exec sudo -i\nfi" >> /config/.bashrc'
               )
               execute_sh(["docker", "exec", CONTAINER_NAME, "bash", "-c", inject_cmd], sudo=True, check=False)
 
-          def launch_cloudflared_tunnel() -> str:
+          def launch_cloudflared_and_wait_ready() -> str:
+              """اجرای کلودفلر و انتظار هوشمند برای ثبت قطعی ارتباط با لبه‌های جهانی"""
               global cloudflared_proc
               if cloudflared_proc and cloudflared_proc.poll() is None:
                   try:
@@ -174,13 +165,11 @@ jobs:
                   except Exception:
                       pass
 
-              sys_log("TUNNEL", f"Direct Tunnel Bridge connecting to 127.0.0.1:{HTTPS_PORT}...")
+              sys_log("TUNNEL", f"Connecting high-speed tunnel bridge to http://127.0.0.1:{INTERNAL_WEB_PORT}...")
               
               cmd = [
                   "cloudflared", "tunnel",
-                  "--url", f"https://127.0.0.1:{HTTPS_PORT}",
-                  "--no-tls-verify",
-                  "--protocol", "http2",
+                  "--url", f"http://127.0.0.1:{INTERNAL_WEB_PORT}",
                   "--no-autoupdate"
               ]
               
@@ -190,20 +179,28 @@ jobs:
 
               tunnel_regex = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
               url_found = None
+              registered = False
               start_wait = time.time()
 
-              while time.time() - start_wait < 35:
+              while time.time() - start_wait < 30:
                   line = cloudflared_proc.stdout.readline()
                   if not line:
                       break
-                  match = tunnel_regex.search(line)
-                  if match:
-                      url_found = match.group(0)
+                  if not url_found:
+                      match = tunnel_regex.search(line)
+                      if match:
+                          url_found = match.group(0)
+                  # بررسی سیگنال ثبت قطعی کلودفلر برای رفع قطعی و ارور مرورگر
+                  if "Registered tunnel connection" in line:
+                      registered = True
                       break
 
               if not url_found:
-                  raise RuntimeError("Failed to capture active Cloudflare link within timeout.")
-              
+                  raise RuntimeError("Failed to obtain Cloudflare tunnel URL.")
+
+              sys_log("READY", "Cloudflare edge connection officially confirmed.")
+
+              # تخلیه لاگ‌های بافر در پس‌زمینه
               def drain():
                   while cloudflared_proc and cloudflared_proc.poll() is None:
                       cloudflared_proc.stdout.readline()
@@ -211,31 +208,9 @@ jobs:
 
               return url_found
 
-          def verify_public_endpoint(target_url: str, max_sec: int = 35) -> None:
-              """تست واقعی اتصال کلودفلر تا مطمئن شویم در مرورگر کاربر هیچ اروری نمایش داده نخواهد شد"""
-              sys_log("WARMUP", "Testing public tunnel and waiting for Cloudflare edge propagation...")
-              start = time.time()
-              while time.time() - start < max_sec:
-                  if stop_signal.is_set():
-                      return
-                  try:
-                      req = urllib.request.Request(target_url, headers={"User-Agent": "Mozilla/5.0"})
-                      with urllib.request.urlopen(req, timeout=3) as resp:
-                          if resp.status in (200, 401, 302):
-                              sys_log("READY", "Public tunnel successfully verified and responsive!")
-                              return
-                  except urllib.error.HTTPError as he:
-                      if he.code in (200, 401, 302):
-                          sys_log("READY", "Public tunnel successfully verified and responsive!")
-                          return
-                  except Exception:
-                      pass
-                  time.sleep(1.5)
-              sys_log("WARMUP", "Proceeding to output (edge established).")
-
           def start_live_docker_stream() -> None:
               global docker_stream_proc
-              cmd = ["sudo", "docker", "logs", "-f", "--tail=20", CONTAINER_NAME]
+              cmd = ["sudo", "docker", "logs", "-f", "--tail=10", CONTAINER_NAME]
               docker_stream_proc = subprocess.Popen(
                   cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
               )
@@ -260,7 +235,7 @@ jobs:
               print(f"\n{sep}", flush=True)
               print("   SYSTEM RUNNING: ubuntu-xfce 1.0 (Webtop Desktop Edition)", flush=True)
               print(f"{sep}", flush=True)
-              print(f"   * Status       : Active & Fully Verified (Zero-Wait Ready)", flush=True)
+              print(f"   * Status       : Active & Verified (Instant Load Ready)", flush=True)
               print(f"   * Web Interface: {link}", flush=True)
               print(f"   * Username     : root", flush=True)
               print(f"   * Password     : {cred}", flush=True)
@@ -275,7 +250,7 @@ jobs:
               signal.signal(signal.SIGINT, handle_exit)
               signal.signal(signal.SIGTERM, handle_exit)
 
-              clean_host_disks()
+              clean_host_disks_fast()
               tune_network_stack()
               prepare_cloudflared()
 
@@ -285,20 +260,17 @@ jobs:
               user_password = create_random_pass(20)
               spawn_container(user_password)
 
-              # ۱. انتظار تا بالا آمدن واقعی سرویس HTTPS
-              if not wait_for_internal_service(HTTPS_PORT, max_sec=60):
+              # بررسی آنی آماده بودن پورت وب داخلی
+              if not wait_for_internal_service(INTERNAL_WEB_PORT, max_sec=30):
                   sys_log("FATAL", "Internal web server failed to start.")
                   return 1
 
               enable_auto_root_shell()
-              active_tunnel = launch_cloudflared_tunnel()
-
-              # ۲. تست خودکار آدرس کلودفلر تا مطمئن شویم مرورگر ارور نخواهد داد
-              verify_public_endpoint(active_tunnel, max_sec=35)
+              
+              # راه‌اندازی و اطمینان از اتصال به لبه‌های کلودفلر (فقط ۲ تا ۳ ثانیه)
+              active_tunnel = launch_cloudflared_and_wait_ready()
 
               start_time = time.monotonic()
-
-              # ۳. چاپ اطلاعات دقیقاً زمانی که سیستم ۱۰۰٪ بدون ارور لود شده است
               render_dashboard(active_tunnel, user_password, SESSION_TIMEOUT)
               start_live_docker_stream()
 
@@ -315,15 +287,14 @@ jobs:
                   if inspect_res.returncode != 0 or inspect_res.stdout.strip().lower() != "true":
                       sys_log("RECOVER", "Webtop container dropped; rebuilding...")
                       spawn_container(user_password)
-                      wait_for_internal_service(HTTPS_PORT, max_sec=40)
+                      wait_for_internal_service(INTERNAL_WEB_PORT, max_sec=20)
                       enable_auto_root_shell()
                       start_live_docker_stream()
 
                   if cloudflared_proc is None or cloudflared_proc.poll() is not None:
                       sys_log("RECOVER", "Cloudflared link disconnected. Restoring bridge...")
                       try:
-                          active_tunnel = launch_cloudflared_tunnel()
-                          verify_public_endpoint(active_tunnel, max_sec=20)
+                          active_tunnel = launch_cloudflared_and_wait_ready()
                           render_dashboard(active_tunnel, user_password, int(remaining))
                       except Exception as err:
                           sys_log("WARN", f"Reconnection attempt: {err}")

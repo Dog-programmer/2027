@@ -1,0 +1,10 @@
+{
+  "persian_date": "1405/12/26",
+  "persian_time": "01:41:56",
+  "ranges_count": 1,
+  "total_scanned": 131072,
+  "found": 91,
+  "elapsed_sec": 1923.4,
+  "aborted": false,
+  "output_file": "results/dns_tcp53_20261228_014156.txt"
+}

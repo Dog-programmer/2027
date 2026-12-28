@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       manual_ranges:
-        description: "📝 رنج‌های دستی (اختیاری - اگر خالی باشد ۱۰ رنج تصادفی از فایل ۱۲۳۴ خوانده می‌شود)"
+        description: "📝 رنج‌های دستی (اختیاری - اگر خالی باشد ۵۰ رنج از کوچک به بزرگ از فایل ۱۲۳۴ خوانده می‌شود)"
         required: false
         type: string
         default: ""
@@ -41,19 +41,20 @@ jobs:
           from datetime import datetime
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
-          # ⚙️ تنظیمات پورتکل و عملکرد (منطبق با عکس Akamai)
+          # ⚙️ تنظیمات طبق عکس Akamai Scan Settings
           TCP_PORT = 53
           TIMEOUT_SEC = 2              # Timeout (s): 2
           CONCURRENT_WORKERS = 100     # Concurrent Workers: 100
 
-          # ⏱️ قانون: توقف ۱۰ دقیقه قبل از ۴ ساعت = ۲۳۰ دقیقه = ۱۳۸۰۰ ثانیه
+          # ⏱️ سقف زمان: ۱۰ دقیقه مانده به ۴ ساعت = ۲۳۰ دقیقه = ۱۳۸۰۰ ثانیه
           MAX_SCAN_SECONDS = 230 * 60
           
+          RANGES_COUNT_TARGET = 50     # انتخاب ۵۰ رنج به جای ۱۰ رنج
           TEST_QNAME = "example.com"
           OUTPUT_DIR = "پوشه دی ان اس"
 
           def gregorian_to_jalali(gy, gm, gd):
-              """تبدیل دقیق تاریخ میلادی به شمسی بدون وابستگی خارجی"""
+              """تبدیل دقیق تاریخ میلادی به شمسی بدون نیاز به کتابخانه خارجی"""
               g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
               gy2 = gy if gm > 2 else gy - 1
               days = 355666 + (365 * gy) + ((gy2 + 3) // 4) - ((gy2 + 99) // 100) + ((gy2 + 399) // 400) + gd + g_d_m[gm - 1]
@@ -101,7 +102,6 @@ jobs:
                   query = build_dns_query(TEST_QNAME)
                   sock.sendall(struct.pack("!H", len(query)) + query)
                   
-                  # خواندن ۲ بایت مشخص‌کننده اندازه بسته TCP DNS
                   hdr = b""
                   while len(hdr) < 2:
                       chunk = sock.recv(2 - len(hdr))
@@ -134,14 +134,20 @@ jobs:
                           pass
               return result
 
+          def get_range_size(r):
+              """محاسبه تعداد آی‌پی هر رنج جهت مرتب‌سازی از کوچک به بزرگ"""
+              try:
+                  if "-" in r and "/" not in r:
+                      start, end = [x.strip() for x in r.split("-", 1)]
+                      return int(ipaddress.IPv4Address(end)) - int(ipaddress.IPv4Address(start)) + 1
+                  else:
+                      net = ipaddress.ip_network(r, strict=False)
+                      return net.num_addresses
+              except Exception:
+                  return 999999999
+
           def find_ranges_file():
-              """شناسایی خودکار فایل رنج‌ها (1234.txt یا 1234 یا نام‌های دیگر)"""
-              candidates = [
-                  "1234.txt",
-                  "1234",
-                  "لیست رنج آی پی برای اسکن.txt",
-                  "ranges.txt"
-              ]
+              candidates = ["1234.txt", "1234", "لیست رنج آی پی برای اسکن.txt", "ranges.txt"]
               for c in candidates:
                   if os.path.exists(c):
                       return c
@@ -152,27 +158,30 @@ jobs:
               if manual:
                   ranges = [line.strip() for line in manual.splitlines() if line.strip() and not line.strip().startswith("#")]
                   print(f"📌 {len(ranges)} رنج به‌صورت دستی از ورودی دریافت شد.")
-                  return ranges[:10]
+                  selected = ranges[:RANGES_COUNT_TARGET]
+              else:
+                  target_file = find_ranges_file()
+                  if not target_file:
+                      print("❌ فایل رنج‌ها پیدا نشد! لطفاً فایل را با نام '1234.txt' در صفحه اصلی مخزن قرار دهید.")
+                      sys.exit(1)
 
-              target_file = find_ranges_file()
-              if not target_file:
-                  print("❌ فایل رنج‌ها پیدا نشد! لطفاً فایل را با نام '1234.txt' در صفحه اصلی مخزن قرار دهید.")
-                  sys.exit(1)
+                  print(f"📄 فایل رنج‌ها با نام '{target_file}' بازخوانی شد.")
+                  with open(target_file, "r", encoding="utf-8") as f:
+                      all_ranges = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
-              print(f"📄 فایل رنج‌ها با نام '{target_file}' شناسایی و باز شد.")
-              with open(target_file, "r", encoding="utf-8") as f:
-                  all_ranges = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
+                  if not all_ranges:
+                      print("❌ هیچ رنجی داخل فایل وجود ندارد!")
+                      sys.exit(1)
 
-              if not all_ranges:
-                  print("❌ هیچ رنجی داخل فایل وجود ندارد!")
-                  sys.exit(1)
+                  selected = random.sample(all_ranges, min(RANGES_COUNT_TARGET, len(all_ranges)))
+                  print(f"🎲 تعداد {len(selected)} رنج به‌صورت رندوم از فایل انتخاب شد.")
 
-              selected = random.sample(all_ranges, min(10, len(all_ranges)))
-              print(f"🎲 از بین {len(all_ranges)} رنج موجود در فایل، ۱۰ رنج به‌صورت تصادفی انتخاب شد:")
+              # 🗂️ مرتب‌سازی رنج‌ها: از کمترین تعداد IP به سمت بیشترین تعداد IP
+              selected.sort(key=get_range_size)
               return selected
 
-          def expand_ips(ranges):
-              ips = []
+          def ip_generator(ranges):
+              """تولید جریان آی‌پی رنج به رنج برای جلوگیری از پر شدن حافظه رم"""
               for r in ranges:
                   try:
                       if "-" in r and "/" not in r:
@@ -180,88 +189,119 @@ jobs:
                           a = int(ipaddress.IPv4Address(start))
                           b = int(ipaddress.IPv4Address(end))
                           for i in range(a, b + 1):
-                              ips.append(str(ipaddress.IPv4Address(i)))
+                              yield str(ipaddress.IPv4Address(i))
                       else:
                           net = ipaddress.ip_network(r, strict=False)
-                          for ip in net.hosts() if net.num_addresses > 2 else net:
-                              ips.append(str(ip))
+                          for ip in (net.hosts() if net.num_addresses > 2 else net):
+                              yield str(ip)
                   except Exception as e:
                       print(f"⚠️ خطای پردازش رنج {r}: {e}")
-              random.shuffle(ips)
-              return ips
 
           def main():
               ranges = load_candidate_ranges()
-              for r in ranges:
-                  print(f"   • {r}")
-
-              ips = expand_ips(ranges)
-              print(f"🌐 کل IP های آماده اسکن: {len(ips):,}")
-              print(f"⚙️  تنظیمات: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
-              print(f"⏱️  سقف زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)")
-              print("=" * 60)
+              
+              total_estimated_ips = sum(get_range_size(r) for r in ranges)
+              print("\n📋 لیست ۵۰ رنج انتخابی (مرتب‌شده از کوچک‌ترین به بزرگ‌ترین):")
+              for idx, r in enumerate(ranges, 1):
+                  print(f"   {idx:02d}. {r:<22} (تعداد IP: {get_range_size(r):,})")
+              
+              print("=" * 65)
+              print(f"🌐 تخمین کل آی‌پی‌های این ۵۰ رنج: {total_estimated_ips:,}")
+              print(f"⚙️ تنظیمات: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
+              print(f"⏱️ سقف مجاز زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه (توقف ۱۰ دقیقه قبل از ۴ ساعت)")
+              print("=" * 65)
 
               start_time = time.time()
               found_ips = []
               scanned = 0
               aborted = False
 
+              # اجرای اسکن به روش استریم کارآمد
+              ip_gen = ip_generator(ranges)
+              active_futures = set()
+              max_queue_size = CONCURRENT_WORKERS * 3  # صف کنترل‌شده برای مصرف بهینه رم
+
               with ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
-                  future_to_ip = {executor.submit(scan_one, ip): ip for ip in ips}
-                  for future in as_completed(future_to_ip):
+                  # پر کردن اولیه صف
+                  for _ in range(max_queue_size):
+                      try:
+                          ip = next(ip_gen)
+                          active_futures.add(executor.submit(scan_one, ip))
+                      except StopIteration:
+                          break
+
+                  while active_futures:
+                      # بررسی قانون زمان (دقیقه ۲۳۰)
                       if time.time() - start_time >= MAX_SCAN_SECONDS:
                           aborted = True
-                          print("\n🛑 به سقف زمان مجاز (دقیقه ۲۳۰) رسیدیم — توقف تمیز اسکن...")
-                          for f in future_to_ip:
+                          print("\n🛑 زمان مجاز اسکن (دقیقه ۲۳۰) به پایان رسید — توقف تمیز و ذخیره‌سازی...")
+                          for f in active_futures:
                               f.cancel()
                           break
 
-                      scanned += 1
-                      try:
-                          res = future.result()
-                      except Exception:
+                      # دریافت وظایف تکمیل‌شده
+                      done = {f for f in active_futures if f.done()}
+                      if not done:
+                          time.sleep(0.05)
                           continue
 
-                      if res["dns_ok"]:
-                          found_ips.append(res["ip"])
-                          print(f"✅ [{scanned}/{len(ips)}] DNS فعال: {res['ip']}")
-                      elif scanned % 1500 == 0:
-                          print(f"📊 وضعیت اسکن: {scanned}/{len(ips)} بررسی شد — ریزالورهای سالم: {len(found_ips)}")
+                      for f in done:
+                          active_futures.remove(f)
+                          scanned += 1
+                          try:
+                              res = f.result()
+                              if res["dns_ok"]:
+                                  found_ips.append(res["ip"])
+                                  print(f"✅ [{scanned:,}] DNS سالم کشف شد: {res['ip']}")
+                          except Exception:
+                              pass
+
+                          if scanned % 2000 == 0:
+                              print(f"📊 گزارش اسکن: {scanned:,} آی‌پی تست شد — ریزالورهای کشف‌شده: {len(found_ips)}")
+
+                          # تزریق آی‌پی جدید به صف
+                          if not aborted:
+                              try:
+                                  next_ip = next(ip_gen)
+                                  active_futures.add(executor.submit(scan_one, next_ip))
+                              except StopIteration:
+                                  pass
 
               elapsed = time.time() - start_time
-              print("=" * 60)
-              status_text = "🛑 متوقف‌شده با قانون ۲۳۰ دقیقه" if aborted else "✅ اسکن کامل شد"
-              print(f"🎯 پایان: {status_text} | ریزالورهای پیدا شده: {len(found_ips)} | زمان اسکن: {elapsed:.1f} ثانیه")
+              print("=" * 65)
+              status_text = "🛑 متوقف‌شده با قانون ۲۳۰ دقیقه" if aborted else "✅ تمام ۵۰ رنج کامل اسکن شد"
+              print(f"🎯 وضعیت پایان: {status_text} | ریزالورهای سالم: {len(found_ips)} | زمان اجرا: {round(elapsed/60, 1)} دقیقه")
 
+              # تاریخ و ساعت دقیق شمسی
               now = datetime.now()
               jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
               persian_date_str = f"{jy:04d}-{jm:02d}-{jd:02d}"
               persian_time_str = now.strftime("%H-%M-%S")
               persian_time_display = now.strftime("%H:%M:%S")
 
+              # ساخت پوشه در صورت نبودن (اگر بود دست‌نخورده می‌ماند)
               os.makedirs(OUTPUT_DIR, exist_ok=True)
               
-              # نام‌گذاری دقیق فایل خروجی
               filename = f"[{len(found_ips)}_ریزالور]__{persian_date_str}__ساعت_{persian_time_str}.txt"
               file_path = os.path.join(OUTPUT_DIR, filename)
 
               sorted_ips = sorted(found_ips, key=lambda x: ipaddress.IPv4Address(x))
 
               with open(file_path, "w", encoding="utf-8") as f:
-                  f.write("🔍 نتیجه اسکن ریزالورهای سالم DNS TCP/53\n")
-                  f.write("═" * 58 + "\n")
+                  f.write("🔍 نتیجه اسکن ریزالورهای سالم DNS بر بستر TCP/53\n")
+                  f.write("═" * 60 + "\n")
                   f.write(f"📅 تاریخ پایانی (شمسی): {jy:04d}/{jm:02d}/{jd:02d}\n")
                   f.write(f"⏰ ساعت پایانی اسکن (به ثانیه): {persian_time_display}\n")
                   f.write(f"🧮 تعداد رنج‌های اسکن‌شده: {len(ranges)}\n")
-                  f.write(f"🌐 تعداد کل IP بررسی‌شده: {scanned:,}\n")
-                  f.write(f"✅ تعداد DNS سالم یافت‌شده: {len(found_ips)}\n")
+                  f.write(f"🌐 تعداد کل IP های بررسی‌شده: {scanned:,}\n")
+                  f.write(f"✅ تعداد DNS Resolver های سالم: {len(found_ips)}\n")
                   f.write(f"⏱️ مدت زمان اجرای اسکن: {round(elapsed / 60, 1)} دقیقه\n")
-                  f.write(f"📌 وضعیت: {status_text}\n")
-                  f.write("═" * 58 + "\n\n")
+                  f.write(f"📌 وضعیت خاتمه: {status_text}\n")
+                  f.write("═" * 60 + "\n\n")
                   for ip in sorted_ips:
                       f.write(f"{ip}\n")
 
-              print(f"💾 نتیجه با موفقیت ذخیره شد:\n   📁 {file_path}")
+              print(f"💾 نتیجه در فایل زیر ذخیره شد:\n   📁 {file_path}")
 
           if __name__ == "__main__":
               main()
@@ -284,11 +324,11 @@ jobs:
           git add "پوشه دی ان اس" || true
           
           if git diff --cached --quiet; then
-            echo "ℹ️ تغییری برای ذخیره وجود ندارد."
+            echo "ℹ️ هیچ تغییر یا نتیجه جدیدی یافت نشد."
           else
-            git commit -m "🔍 ثبت خودکار ریزالورها در پوشه دی ان اس"
+            git commit -m "🔍 ثبت خودکار نتایج جدید در پوشه دی ان اس"
             git push
-            echo "✅ نتایج کامیت و به مخزن اضافه شد."
+            echo "✅ فایل نتیجه با موفقیت کامیت و ذخیره شد."
           fi
 
       - name: 🧹 پاک‌سازی

@@ -90,7 +90,8 @@ jobs:
               execute_sh(["dpkg", "-i", str(deb_target)], sudo=True, check=False)
               deb_target.unlink(missing_ok=True)
 
-          def create_random_pass(size: int = 16) -> str:
+          def create_random_pass(size: int = 20) -> str:
+              """ایجاد پسورد ۲۰ کاراکتری با ترکیب حروف بزرگ، کوچک و ارقام"""
               pool = string.ascii_letters + string.digits
               return "".join(secrets.choice(pool) for _ in range(size))
 
@@ -113,6 +114,7 @@ jobs:
 
               execute_sh(["docker", "rm", "-f", CONTAINER_NAME], sudo=True, check=False)
 
+              # تعریف کانتینر ایزوله با کاربر root و پورت مقید به لوکال‌هاست
               docker_exec = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
@@ -122,6 +124,7 @@ jobs:
                   "-e", "PUID=1000",
                   "-e", "PGID=1000",
                   "-e", "TZ=Etc/UTC",
+                  "-e", "CUSTOM_USER=root",
                   "-e", f"PASSWORD={password}",
                   "-v", f"{DATA_STORAGE_DIR}:/config",
                   "--restart", "unless-stopped",
@@ -130,7 +133,7 @@ jobs:
               execute_sh(docker_exec, sudo=True)
 
           def enable_auto_root_shell() -> None:
-              """تنظیم خودکار ترمینال دسکتاپ برای باز شدن به صورت دسترسی مستقیم ریشه"""
+              """تنظیم ترمینال دسکتاپ برای باز شدن آنی در سطح دسترسی کامل root"""
               time.sleep(3)
               inject_cmd = (
                   'grep -q "exec sudo -i" /config/.bashrc 2>/dev/null || '
@@ -184,7 +187,7 @@ jobs:
               return url_found
 
           def start_live_docker_stream() -> None:
-              """استریم زنده لاگ‌های داکر در کنسول اکشنز برای شبیه‌سازی فعالیت پیوسته محیط تست"""
+              """استریم زنده وقایع داکر در کنسول اکشنز برای شبیه‌سازی فعالیت پیوسته تست"""
               global docker_stream_proc
               cmd = ["sudo", "docker", "logs", "-f", "--tail=20", CONTAINER_NAME]
               docker_stream_proc = subprocess.Popen(
@@ -199,7 +202,6 @@ jobs:
                               break
                           raw = line.rstrip("\r\n")
                           if raw:
-                              # چاپ بدون تأخیر در کنسول اکشنز
                               print(f"[OS-AGENT] {raw}", flush=True)
                   except Exception:
                       pass
@@ -214,7 +216,7 @@ jobs:
               print(f"{sep}", flush=True)
               print(f"   * Status       : Active & Operational", flush=True)
               print(f"   * Web Interface: {link}", flush=True)
-              print(f"   * Web Login    : abc", flush=True)
+              print(f"   * Username     : root", flush=True)
               print(f"   * Password     : {cred}", flush=True)
               print(f"   * Shell Access : DIRECT ROOT (Opens as root# in desktop terminal)", flush=True)
               print(f"   * Storage Dir  : /config (37+ GB Native SSD Storage)", flush=True)
@@ -232,7 +234,7 @@ jobs:
               sys_log("PULL", f"Retrieving {IMAGE_TAG}...")
               subprocess.run(["sudo", "docker", "pull", IMAGE_TAG], check=True)
 
-              user_password = create_random_pass(16)
+              user_password = create_random_pass(20)
               spawn_container(user_password)
 
               sys_log("VERIFY", f"Waiting for internal port {HTTPS_PORT} to respond...")
@@ -246,7 +248,7 @@ jobs:
 
               render_dashboard(active_tunnel, user_password, SESSION_TIMEOUT)
               
-              # شروع استریم زنده وقایع داکر در کنسول اکشنز
+              # استریم زنده وقایع داکر در کنسول اکشنز
               start_live_docker_stream()
 
               while not stop_signal.is_set():
@@ -258,7 +260,7 @@ jobs:
                       sys_log("TIMER", "Session reached 3-hour limit successfully. Shutting down...")
                       break
 
-                  # پایش سلامت کانتینر
+                  # بررسی سلامت کانتینر
                   inspect_res = execute_sh(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME], sudo=True, check=False)
                   if inspect_res.returncode != 0 or inspect_res.stdout.strip().lower() != "true":
                       sys_log("RECOVER", "Webtop container dropped; rebuilding...")
@@ -267,7 +269,7 @@ jobs:
                       is_port_ready(HTTPS_PORT, max_sec=40)
                       start_live_docker_stream()
 
-                  # پایش سلامت تونل کلودفلر
+                  # پایش اتصال تونل کلودفلر
                   if cloudflared_proc is None or cloudflared_proc.poll() is not None:
                       sys_log("RECOVER", "Cloudflared link disconnected. Restoring bridge...")
                       try:
@@ -278,7 +280,7 @@ jobs:
 
                   stop_signal.wait(timeout=10.0)
 
-              # پاک‌سازی و خاتمه امن
+              # خاتمه امن نشست
               sys_log("CLEANUP", "Terminating active containers and tunnels...")
               if docker_stream_proc and docker_stream_proc.poll() is None:
                   docker_stream_proc.terminate()

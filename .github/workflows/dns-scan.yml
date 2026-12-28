@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       scan_mode:
-        description: "🎯 حالت اسکن را انتخاب کنید:"
+        description: "🎯 حالت اسکن DNS را انتخاب کنید:"
         required: true
         type: choice
-        default: "all_ranges_random"
+        default: "🚀 اسکن تمام رنج‌ها (رندوم، پیوسته تا سقف ۴ ساعت - صید حداکثری)"
         options:
-          - "all_ranges_random"
-          - "50_ranges_small_to_large"
+          - "🚀 اسکن تمام رنج‌ها (رندوم، پیوسته تا سقف ۴ ساعت - صید حداکثری)"
+          - "⚡ اسکن ۵۰ رنج تصادفی (مرتب‌شده از رنج‌های سبک به سنگین)"
 
 permissions:
   contents: write
@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: 📝 Write scanner.py
+      - name: 📝 ساخت موتور اسکنر پایتون
         run: |
           cat > scanner.py << 'PYEOF'
           #!/usr/bin/env python3
@@ -49,7 +49,7 @@ jobs:
           TIMEOUT_SEC = 2              # Timeout (s): 2
           CONCURRENT_WORKERS = 100     # Concurrent Workers: 100
 
-          # ⏱️ سقف زمان: ۲۳۰ دقیقه = ۳ ساعت و ۵۰ دقیقه (۱۰ دقیقه قبل از ۴ ساعت)
+          # ⏱️ سقف مجاز: ۲۳۰ دقیقه = ۳ ساعت و ۵۰ دقیقه (۱۰ دقیقه قبل از ۴ ساعت)
           MAX_SCAN_SECONDS = 230 * 60
           
           TEST_QNAME = "example.com"
@@ -76,9 +76,8 @@ jobs:
               return jy, jm, jd
 
           def build_dns_query(domain):
-              """کوئری استاندارد A با فعال بودن فلگ Recursion Desired (الزامی برای تونل‌سازی)"""
+              """کوئری استاندارد A با فلگ Recursion Desired (مخصوص تونل‌سازی)"""
               txid = random.randint(0, 65535)
-              # 0x0100: Standard query, Recursion Desired (RD = 1)
               header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0)
               qname = b""
               for label in domain.split("."):
@@ -87,20 +86,19 @@ jobs:
               return header + qname + struct.pack("!HH", 1, 1)
 
           def parse_dns_response(data):
-              """اعتبارسنجی کیفیت پاسخ برای اطمینان از عملکرد عالی در تونل‌سازی"""
+              """اعتبارسنجی پاسخ سالم برای اطمینان از عملکرد عالی در تونل DNS"""
               if len(data) < 12:
                   return False
               try:
                   _, flags, _, ancount, _, _ = struct.unpack("!HHHHHH", data[:12])
                   qr = (flags >> 15) & 1
                   rcode = flags & 0x000F
-                  ra = (flags >> 7) & 1   # Recursion Available (قابلیت حل دامنه‌های خارجی)
+                  ra = (flags >> 7) & 1   # Recursion Available (پشتیبانی از تفکیک بازگشتی)
 
-                  # سرور باید پاسخگو (QR=1)، بدون ارور (RCODE=0)، دارای پاسخ (ANCOUNT >= 1) و دارای RA باشد
                   if qr != 1 or rcode != 0 or ancount < 1 or ra != 1:
                       return False
 
-                  # فیلتر کردن پاسخ‌های آلوده یا هدایت‌شده به صفحه پیوندها (10.10.34.x) یا لوپ‌بک
+                  # فیلتر کردن پاسخ‌های دستکاری‌شده (صفحه پیوندها 10.10.34.x یا لوپ‌بک)
                   if b"\n\n\"" in data or b"\x7f\x00\x00\x01" in data:
                       return False
 
@@ -170,7 +168,7 @@ jobs:
               return None
 
           def load_ranges():
-              scan_mode = os.environ.get("SCAN_MODE", "all_ranges_random")
+              scan_mode = os.environ.get("SCAN_MODE", "")
               target_file = find_ranges_file()
               if not target_file:
                   print("❌ فایل رنج‌ها پیدا نشد! لطفاً فایل '1234.txt' را در ریشه مخزن قرار دهید.")
@@ -183,21 +181,21 @@ jobs:
                   print("❌ فایل رنج‌ها خالی است!")
                   sys.exit(1)
 
-              print(f"📄 فایل '{target_file}' شامل {len(all_ranges)} رنج با موفقیت خوانده شد.")
+              print(f"📄 فایل '{target_file}' با {len(all_ranges):,} رنج آماده اسکن شد.")
 
-              if scan_mode == "50_ranges_small_to_large":
-                  print("🎯 حالت انتخابی: گزینه ۱ (۵۰ رنج تصادفی — مرتب‌شده از رنج کوچک به بزرگ)")
+              if "۵۰" in scan_mode or "50" in scan_mode:
+                  print("⚡ گزینه انتخابی: ۵۰ رنج تصادفی (مرتب‌شده از رنج‌های سبک به سنگین)")
                   selected = random.sample(all_ranges, min(50, len(all_ranges)))
                   selected.sort(key=get_range_size)
                   return selected
               else:
-                  print("🎯 حالت انتخابی: گزینه ۲ (اسکن تمام رنج‌ها — کاملاً تصادفی و پیوسته جهت صید حداکثری)")
-                  # بر هم زدن کامل ترتیب رنج‌ها تا هیچ ترتیبی تکراری نباشد
+                  print("🚀 گزینه انتخابی: اسکن تمام رنج‌ها (کاملاً تصادفی و پیوسته تا سقف ۴ ساعت)")
+                  # شافل کامل برای غیرتکراری بودن توالی اسکن
                   random.shuffle(all_ranges)
                   return all_ranges
 
           def ip_stream_generator(ranges):
-              """تولید آی‌پی‌ها به‌صورت جریانی و متغیر جهت صید پیوسته و جلوگیری از مصرف حافظه"""
+              """تولید پیوسته آی‌پی‌ها برای مصرف کمینه حافظه و عملکرد ۴ ساعته"""
               for r in ranges:
                   try:
                       if "-" in r and "/" not in r:
@@ -208,20 +206,19 @@ jobs:
                               yield str(ipaddress.IPv4Address(i))
                       else:
                           net = ipaddress.ip_network(r, strict=False)
-                          # اگر شبکه بزرگتر از /24 است، هاست‌ها را استریم کن
                           for ip in (net.hosts() if net.num_addresses > 2 else net):
                               yield str(ip)
                   except Exception:
                       continue
 
           def main():
-              scan_mode = os.environ.get("SCAN_MODE", "all_ranges_random")
+              scan_mode = os.environ.get("SCAN_MODE", "")
               ranges = load_ranges()
 
-              print("=" * 65)
+              print("═" * 65)
               print(f"⚙️ تنظیمات: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
-              print(f"⏱️ سقف مجاز زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه (توقف ۱۰ دقیقه قبل از ۴ ساعت)")
-              print("=" * 65)
+              print(f"⏱️ سقف زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)")
+              print("═" * 65)
 
               start_time = time.time()
               found_ips = []
@@ -233,7 +230,7 @@ jobs:
               max_queue_size = CONCURRENT_WORKERS * 3
 
               with ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
-                  # پر کردن صف اولیه
+                  # پر کردن اولیه صف کارگرها
                   for _ in range(max_queue_size):
                       try:
                           ip = next(ip_gen)
@@ -242,10 +239,10 @@ jobs:
                           break
 
                   while active_futures:
-                      # شرط توقف قانون ۲۳۰ دقیقه (۱۰ دقیقه قبل از ۴ ساعت)
+                      # قانون ۲۳۰ دقیقه (توقف ۱۰ دقیقه قبل از ۴ ساعت)
                       if time.time() - start_time >= MAX_SCAN_SECONDS:
                           aborted = True
-                          print("\n🛑 رسیدن به زمان مجاز (دقیقه ۲۳۰) — توقف تمیز و ذخیره‌سازی داده‌ها...")
+                          print("\n🛑 زمان مجاز اسکن (دقیقه ۲۳۰) تکمیل شد — توقف ایمن و ذخیره نتایج...")
                           for f in active_futures:
                               f.cancel()
                           break
@@ -262,12 +259,12 @@ jobs:
                               res = f.result()
                               if res["dns_ok"]:
                                   found_ips.append(res["ip"])
-                                  print(f"💎 [{scanned:,}] DNS سالم و قابل تونل پیدا شد: {res['ip']}")
+                                  print(f"💎 [{scanned:,}] DNS سالم مخصوص تونل کشف شد: {res['ip']}")
                           except Exception:
                               pass
 
                           if scanned % 2500 == 0:
-                              print(f"📊 وضعیت اسکن: {scanned:,} بررسی شد — ریزالورهای کشف‌شده: {len(found_ips)}")
+                              print(f"📊 وضعیت پیشرفت: {scanned:,} آی‌پی تست شد — ریزالورهای کشف‌شده: {len(found_ips)}")
 
                           # تزریق آی‌پی بعدی
                           if not aborted:
@@ -278,11 +275,11 @@ jobs:
                                   pass
 
               elapsed = time.time() - start_time
-              print("=" * 65)
-              status_text = "🛑 متوقف‌شده با قانون زمان ۲۳۰ دقیقه" if aborted else "✅ اسکن به پایان رسید"
-              print(f"🎯 نتیجه: {status_text} | کل ریزالورهای کشف‌شده: {len(found_ips)} | زمان اجرا: {round(elapsed/60, 1)} دقیقه")
+              print("═" * 65)
+              status_text = "🛑 متوقف‌شده با قانون زمان ۲۳۰ دقیقه" if aborted else "✅ اسکن تمام رنج‌ها کامل شد"
+              print(f"🎯 وضعیت: {status_text} | کل ریزالورهای کشف‌شده: {len(found_ips)} | مدت زمان اجرا: {round(elapsed/60, 1)} دقیقه")
 
-              # تاریخ و ساعت دقیق شمسی پایانی به ثانیه
+              # تاریخ و ساعت دقیق شمسی با درج ثانیه
               now = datetime.now()
               jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
               persian_date_str = f"{jy:04d}-{jm:02d}-{jd:02d}"
@@ -301,10 +298,10 @@ jobs:
                   f.write("═" * 65 + "\n")
                   f.write(f"📅 تاریخ پایانی (شمسی): {jy:04d}/{jm:02d}/{jd:02d}\n")
                   f.write(f"⏰ ساعت پایانی اسکن (به ثانیه): {persian_time_display}\n")
-                  f.write(f"🎛️ حالت اسکن: {'۵۰ رنج از کوچک به بزرگ' if scan_mode == '50_ranges_small_to_large' else 'تمام رنج‌ها (رندوم پیوسته)'}\n")
-                  f.write(f"🌐 تعداد کل IP های اسکن‌شده: {scanned:,}\n")
-                  f.write(f"✅ تعداد ریزالورهای آماده تونل: {len(found_ips)}\n")
-                  f.write(f"⏱️ مدت زمان واقعی اسکن: {round(elapsed / 60, 1)} دقیقه\n")
+                  f.write(f"🎛️ حالت اسکن: {'⚡ ۵۰ رنج از کوچک به بزرگ' if ('۵۰' in scan_mode or '50' in scan_mode) else '🚀 تمام رنج‌ها (رندوم پیوسته)'}\n")
+                  f.write(f"🌐 کل IP های اسکن‌شده: {scanned:,}\n")
+                  f.write(f"✅ تعداد DNS Resolver های سالم: {len(found_ips)}\n")
+                  f.write(f"⏱️ مدت زمان اجرای اسکن: {round(elapsed / 60, 1)} دقیقه\n")
                   f.write(f"📌 وضعیت خاتمه: {status_text}\n")
                   f.write("═" * 65 + "\n\n")
                   for ip in sorted_ips:
@@ -315,15 +312,15 @@ jobs:
           if __name__ == "__main__":
               main()
           PYEOF
-          echo "✅ اسکریپت با موفقیت ایجاد شد."
+          echo "✅ اسکریپت با موفقیت ساخته شد."
 
-      - name: 🚀 اجرای اسکنر
+      - name: 🚀 اجرای اسکنر هوشمند
         run: python -u scanner.py
         env:
           PYTHONUNBUFFERED: "1"
           SCAN_MODE: ${{ github.event.inputs.scan_mode }}
 
-      - name: 💾 Commit & Push Results
+      - name: 💾 ذخیره و پوش کردن نتایج
         if: always()
         run: |
           git config --global core.quotepath false
@@ -333,16 +330,16 @@ jobs:
           git add "پوشه دی ان اس" || true
           
           if git diff --cached --quiet; then
-            echo "ℹ️ تغییری برای ذخیره وجود ندارد."
+            echo "ℹ️ هیچ تغییر جدیدی برای ذخیره وجود ندارد."
           else
-            git commit -m "🔍 ثبت ریزالورهای جدید در پوشه دی ان اس"
+            git commit -m "🔍 ثبت خودکار ریزالورهای جدید در پوشه دی ان اس"
             git push
-            echo "✅ فایل نتیجه با موفقیت کامیت و ذخیره شد."
+            echo "✅ فایل نتیجه با موفقیت کامیت و به مخزن پوش شد."
           fi
 
-      - name: 🧹 پاک‌سازی
+      - name: 🧹 پاک‌سازی نهایی
         if: always()
         run: |
           rm -f scanner.py
           rm -rf __pycache__
-          echo "🧹 محیط تمیز شد."
+          echo "🧹 محیط پاک‌سازی شد."

@@ -21,7 +21,7 @@ jobs:
           # -*- coding: utf-8 -*-
           """
           Project: ubuntu-xfce 1.0
-          Core Engine: Clean Webtop XFCE Integration with Cloudflared Bridge & Live Streaming
+          Core Engine: Direct Host Networking, BBR Congestion Control & Full Bandwidth Allocation
           """
           import os
           import re
@@ -78,10 +78,25 @@ jobs:
               free_gb = stat.free / (1024**3)
               sys_log("STORAGE", f"Native SSD space ready: {free_gb:.2f} GB available.")
 
+          def tune_network_stack() -> None:
+              """آزادسازی کامل پهنای باند و تنظیم بافرهای پرسرعت TCP و BBR"""
+              sys_log("NETWORK", "Optimizing TCP stack: Enabling BBR and 64MB buffers...")
+              network_params = [
+                  "net.core.default_qdisc=fq",
+                  "net.ipv4.tcp_congestion_control=bbr",
+                  "net.core.rmem_max=67108864",
+                  "net.core.wmem_max=67108864",
+                  "net.ipv4.tcp_rmem=4096 87380 67108864",
+                  "net.ipv4.tcp_wmem=4096 65536 67108864",
+                  "net.core.netdev_max_backlog=250000"
+              ]
+              for param in network_params:
+                  execute_sh(["sysctl", "-w", param], sudo=True, check=False)
+
           def prepare_cloudflared() -> None:
               if shutil.which("cloudflared") is not None:
                   return
-              sys_log("NETWORK", "Installing official cloudflared binary...")
+              sys_log("TUNNEL-SETUP", "Installing official cloudflared binary...")
               arch_raw = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True).stdout.strip() or "amd64"
               deb_target = Path("/tmp/cloudflared.deb")
               url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-{arch_raw}.deb"
@@ -91,7 +106,6 @@ jobs:
               deb_target.unlink(missing_ok=True)
 
           def create_random_pass(size: int = 20) -> str:
-              """ایجاد پسورد ۲۰ کاراکتری با ترکیب حروف بزرگ، کوچک و ارقام"""
               pool = string.ascii_letters + string.digits
               return "".join(secrets.choice(pool) for _ in range(size))
 
@@ -108,17 +122,17 @@ jobs:
               return False
 
           def spawn_container(password: str) -> None:
-              sys_log("CORE", "Starting ubuntu-xfce 1.0 containerized runtime...")
+              sys_log("CORE", "Starting ubuntu-xfce 1.0 with Host-Direct Network Stack...")
               DATA_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
               execute_sh(["chown", "-R", "1000:1000", str(DATA_STORAGE_DIR)], sudo=True, check=False)
 
               execute_sh(["docker", "rm", "-f", CONTAINER_NAME], sudo=True, check=False)
 
-              # تعریف کانتینر ایزوله با کاربر root و پورت مقید به لوکال‌هاست
+              # استفاده از --network host برای واگذاری مستقیم تمام پورت‌ها و کارت شبکه سرور
               docker_exec = [
                   "docker", "run", "-d",
                   "--name", CONTAINER_NAME,
-                  "-p", f"127.0.0.1:{HTTPS_PORT}:3001",
+                  "--network", "host",
                   "--shm-size=2gb",
                   "--ulimit", "nofile=65536:65536",
                   "-e", "PUID=1000",
@@ -133,7 +147,6 @@ jobs:
               execute_sh(docker_exec, sudo=True)
 
           def enable_auto_root_shell() -> None:
-              """تنظیم ترمینال دسکتاپ برای باز شدن آنی در سطح دسترسی کامل root"""
               time.sleep(3)
               inject_cmd = (
                   'grep -q "exec sudo -i" /config/.bashrc 2>/dev/null || '
@@ -149,7 +162,7 @@ jobs:
                   except Exception:
                       pass
 
-              sys_log("TUNNEL", f"Bridge connecting to 127.0.0.1:{HTTPS_PORT} (HTTPS)...")
+              sys_log("TUNNEL", f"Direct Tunnel Bridge connecting to 127.0.0.1:{HTTPS_PORT}...")
               
               cmd = [
                   "cloudflared", "tunnel",
@@ -187,7 +200,6 @@ jobs:
               return url_found
 
           def start_live_docker_stream() -> None:
-              """استریم زنده وقایع داکر در کنسول اکشنز برای شبیه‌سازی فعالیت پیوسته تست"""
               global docker_stream_proc
               cmd = ["sudo", "docker", "logs", "-f", "--tail=20", CONTAINER_NAME]
               docker_stream_proc = subprocess.Popen(
@@ -219,6 +231,7 @@ jobs:
               print(f"   * Username     : root", flush=True)
               print(f"   * Password     : {cred}", flush=True)
               print(f"   * Shell Access : DIRECT ROOT (Opens as root# in desktop terminal)", flush=True)
+              print(f"   * Networking   : Host Direct (Zero Overhead - Uncapped Speed)", flush=True)
               print(f"   * Storage Dir  : /config (37+ GB Native SSD Storage)", flush=True)
               print(f"   * Session TTL  : {remaining_time // 60} Minutes", flush=True)
               print(f"{sep}\n", flush=True)
@@ -229,6 +242,7 @@ jobs:
               signal.signal(signal.SIGTERM, handle_exit)
 
               clean_host_disks()
+              tune_network_stack()
               prepare_cloudflared()
 
               sys_log("PULL", f"Retrieving {IMAGE_TAG}...")
@@ -247,8 +261,6 @@ jobs:
               start_time = time.monotonic()
 
               render_dashboard(active_tunnel, user_password, SESSION_TIMEOUT)
-              
-              # استریم زنده وقایع داکر در کنسول اکشنز
               start_live_docker_stream()
 
               while not stop_signal.is_set():

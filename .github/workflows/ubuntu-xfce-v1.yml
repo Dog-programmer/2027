@@ -21,7 +21,7 @@ jobs:
           # -*- coding: utf-8 -*-
           """
           Project: ubuntu-xfce 1.0
-          Core Engine: Clean Webtop XFCE Integration with Cloudflared Bridge
+          Core Engine: Clean Webtop XFCE Integration with Cloudflared Bridge & Live Streaming
           """
           import os
           import re
@@ -44,6 +44,7 @@ jobs:
 
           stop_signal = threading.Event()
           cloudflared_proc = None
+          docker_stream_proc = None
 
           def sys_log(tag: str, text: str) -> None:
               cur_time = time.strftime("%H:%M:%S", time.gmtime())
@@ -89,7 +90,7 @@ jobs:
               execute_sh(["dpkg", "-i", str(deb_target)], sudo=True, check=False)
               deb_target.unlink(missing_ok=True)
 
-          def create_random_pass(size: int = 18) -> str:
+          def create_random_pass(size: int = 16) -> str:
               pool = string.ascii_letters + string.digits
               return "".join(secrets.choice(pool) for _ in range(size))
 
@@ -127,6 +128,15 @@ jobs:
                   IMAGE_TAG
               ]
               execute_sh(docker_exec, sudo=True)
+
+          def enable_auto_root_shell() -> None:
+              """تنظیم خودکار ترمینال دسکتاپ برای باز شدن به صورت دسترسی مستقیم ریشه"""
+              time.sleep(3)
+              inject_cmd = (
+                  'grep -q "exec sudo -i" /config/.bashrc 2>/dev/null || '
+                  'echo -e "\n# Direct Root Terminal Hook\nif [[ \$- == *i* ]] && [ \"\$(id -u)\" -ne 0 ]; then\n    exec sudo -i\nfi" >> /config/.bashrc'
+              )
+              execute_sh(["docker", "exec", CONTAINER_NAME, "bash", "-c", inject_cmd], sudo=True, check=False)
 
           def launch_cloudflared_tunnel() -> str:
               global cloudflared_proc
@@ -166,13 +176,36 @@ jobs:
               if not url_found:
                   raise RuntimeError("Failed to capture active Cloudflare link within timeout.")
               
-              # Background thread to keep draining pipe and avoid buffer block
               def drain():
                   while cloudflared_proc and cloudflared_proc.poll() is None:
                       cloudflared_proc.stdout.readline()
               threading.Thread(target=drain, daemon=True).start()
 
               return url_found
+
+          def start_live_docker_stream() -> None:
+              """استریم زنده لاگ‌های داکر در کنسول اکشنز برای شبیه‌سازی فعالیت پیوسته محیط تست"""
+              global docker_stream_proc
+              cmd = ["sudo", "docker", "logs", "-f", "--tail=20", CONTAINER_NAME]
+              docker_stream_proc = subprocess.Popen(
+                  cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+              )
+
+              def _pipe_logs():
+                  try:
+                      assert docker_stream_proc and docker_stream_proc.stdout
+                      for line in docker_stream_proc.stdout:
+                          if stop_signal.is_set():
+                              break
+                          raw = line.rstrip("\r\n")
+                          if raw:
+                              # چاپ بدون تأخیر در کنسول اکشنز
+                              print(f"[OS-AGENT] {raw}", flush=True)
+                  except Exception:
+                      pass
+
+              thread = threading.Thread(target=_pipe_logs, daemon=True)
+              thread.start()
 
           def render_dashboard(link: str, cred: str, remaining_time: int) -> None:
               sep = "=" * 70
@@ -181,12 +214,13 @@ jobs:
               print(f"{sep}", flush=True)
               print(f"   * Status       : Active & Operational", flush=True)
               print(f"   * Web Interface: {link}", flush=True)
-              print(f"   * Username     : abc", flush=True)
+              print(f"   * Web Login    : abc", flush=True)
               print(f"   * Password     : {cred}", flush=True)
-              print(f"   * Root Shell   : Use 'sudo su' inside the terminal (no password needed)", flush=True)
-              print(f"   * Storage Dir  : /config (Mapped directly to Fast SSD)", flush=True)
+              print(f"   * Shell Access : DIRECT ROOT (Opens as root# in desktop terminal)", flush=True)
+              print(f"   * Storage Dir  : /config (37+ GB Native SSD Storage)", flush=True)
               print(f"   * Session TTL  : {remaining_time // 60} Minutes", flush=True)
               print(f"{sep}\n", flush=True)
+              sys_log("STREAM", "Attaching live OS kernel & container logs to console...")
 
           def main() -> int:
               signal.signal(signal.SIGINT, handle_exit)
@@ -206,12 +240,15 @@ jobs:
                   sys_log("FATAL", "Internal web server failed to start.")
                   return 1
 
+              enable_auto_root_shell()
               active_tunnel = launch_cloudflared_tunnel()
               start_time = time.monotonic()
 
               render_dashboard(active_tunnel, user_password, SESSION_TIMEOUT)
+              
+              # شروع استریم زنده وقایع داکر در کنسول اکشنز
+              start_live_docker_stream()
 
-              last_ping = start_time
               while not stop_signal.is_set():
                   now = time.monotonic()
                   elapsed = now - start_time
@@ -221,14 +258,16 @@ jobs:
                       sys_log("TIMER", "Session reached 3-hour limit successfully. Shutting down...")
                       break
 
-                  # Check Docker Health
+                  # پایش سلامت کانتینر
                   inspect_res = execute_sh(["docker", "inspect", "-f", "{{.State.Running}}", CONTAINER_NAME], sudo=True, check=False)
                   if inspect_res.returncode != 0 or inspect_res.stdout.strip().lower() != "true":
                       sys_log("RECOVER", "Webtop container dropped; rebuilding...")
                       spawn_container(user_password)
+                      enable_auto_root_shell()
                       is_port_ready(HTTPS_PORT, max_sec=40)
+                      start_live_docker_stream()
 
-                  # Check Tunnel Health
+                  # پایش سلامت تونل کلودفلر
                   if cloudflared_proc is None or cloudflared_proc.poll() is not None:
                       sys_log("RECOVER", "Cloudflared link disconnected. Restoring bridge...")
                       try:
@@ -237,15 +276,12 @@ jobs:
                       except Exception as err:
                           sys_log("WARN", f"Reconnection attempt: {err}")
 
-                  # Periodic keep-alive log every 15 minutes
-                  if now - last_ping >= 900:
-                      last_ping = now
-                      sys_log("HEALTH", f"System stable. Time remaining: {int(remaining // 60)} minutes.")
+                  stop_signal.wait(timeout=10.0)
 
-                  stop_signal.wait(timeout=5.0)
-
-              # Safe teardown
+              # پاک‌سازی و خاتمه امن
               sys_log("CLEANUP", "Terminating active containers and tunnels...")
+              if docker_stream_proc and docker_stream_proc.poll() is None:
+                  docker_stream_proc.terminate()
               if cloudflared_proc and cloudflared_proc.poll() is None:
                   cloudflared_proc.terminate()
               execute_sh(["docker", "rm", "-f", CONTAINER_NAME], sudo=True, check=False)

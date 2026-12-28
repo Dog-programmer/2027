@@ -7,9 +7,7 @@ on:
         description: "📝 IP Range ها (حداکثر ۱۰ تا) — هر خط یک رنج"
         required: true
         type: string
-        default: |
-          8.8.8.0/24
-          1.1.1.0/24
+        default: ""
       timeout_minutes:
         description: "⏱️ حداکثر زمان اجرا (دقیقه) — پیش‌فرض 180"
         required: false
@@ -47,7 +45,7 @@ jobs:
           cat > scanner.py << 'PYEOF'
           #!/usr/bin/env python3
           # -*- coding: utf-8 -*-
-          import socket, struct, random, os, sys, json, ipaddress
+          import socket, struct, random, os, sys, json, ipaddress, time
           from datetime import datetime
           from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -57,6 +55,9 @@ jobs:
           READ_TIMEOUT = 5
           MAX_IPS = 2_000_000
           TEST_QNAME = "example.com"
+
+          # ⏱️ سقف زمان اسکن: 170 دقیقه (۱۰ دقیقه قبل از ۳ ساعت)
+          MAX_SCAN_SECONDS = 170 * 60
 
           def build_dns_query(domain):
               txid = random.randint(0, 65535)
@@ -174,13 +175,26 @@ jobs:
                   print(f"   • {r}")
               ips = expand_ips(ranges)
               print(f"🌐 تعداد کل IP برای اسکن: {len(ips):,}")
+              print(f"⏱️  سقف زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه")
               print("─" * 50)
+
               t0 = datetime.now()
+              start_ts = time.time()
               found_ips = []
               scanned = 0
+              aborted = False
+
               with ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
                   futs = {ex.submit(scan_one, ip): ip for ip in ips}
                   for fut in as_completed(futs):
+                      # ⏱️ چک سقف زمان — قبل از ۳ ساعت متوقف میشه
+                      if time.time() - start_ts >= MAX_SCAN_SECONDS:
+                          aborted = True
+                          print("🛑 به سقف زمان رسیدیم — توقف تمیز اسکن...")
+                          for f in futs:
+                              f.cancel()
+                          break
+
                       scanned += 1
                       try:
                           res = fut.result()
@@ -191,17 +205,22 @@ jobs:
                           print(f"✅ [{scanned}/{len(ips)}] {res['ip']}")
                       elif scanned % 2000 == 0:
                           print(f"📊 [{scanned}/{len(ips)}] — یافته: {len(found_ips)}")
+
               elapsed = (datetime.now() - t0).total_seconds()
               print("─" * 50)
-              print(f"🎯 اسکن تمام شد — موفق: {len(found_ips)} — زمان: {elapsed:.1f}s")
+              status = "🛑 متوقف‌شده با سقف زمان" if aborted else "✅ کامل"
+              print(f"🎯 اسکن تمام شد ({status}) — موفق: {len(found_ips)} — زمان: {elapsed:.1f}s")
+
               now = datetime.now()
               jy, jm, jd = to_persian(now)
               persian_date = f"{jy:04d}/{jm:02d}/{jd:02d}"
               persian_time = now.strftime("%H:%M:%S")
+
               os.makedirs("results", exist_ok=True)
               ts = now.strftime("%Y%m%d_%H%M%S")
               out_file = f"results/dns_tcp53_{ts}.txt"
               sorted_ips = sorted(found_ips, key=lambda x: ipaddress.IPv4Address(x))
+
               with open(out_file, "w", encoding="utf-8") as f:
                   f.write("🔍 نتیجه اسکن DNS TCP/53\n")
                   f.write("═" * 56 + "\n")
@@ -211,10 +230,13 @@ jobs:
                   f.write(f"🌐 کل IP اسکن‌شده: {len(ips)}\n")
                   f.write(f"✅ تعداد DNS Resolver سالم: {len(found_ips)}\n")
                   f.write(f"⏱️  زمان اجرا: {elapsed:.1f} ثانیه\n")
+                  f.write(f"📌 وضعیت: {status}\n")
                   f.write("═" * 56 + "\n\n")
                   for ip in sorted_ips:
                       f.write(f"{ip}\n")
+
               print(f"💾 ذخیره شد: {out_file}")
+
               summary = {
                   "persian_date": persian_date,
                   "persian_time": persian_time,
@@ -222,6 +244,7 @@ jobs:
                   "total_scanned": len(ips),
                   "found": len(found_ips),
                   "elapsed_sec": round(elapsed, 1),
+                  "aborted": aborted,
                   "output_file": out_file,
               }
               with open("results/latest.json", "w", encoding="utf-8") as f:
@@ -245,7 +268,7 @@ jobs:
             [ -f "$f" ] && echo "----- $f -----" && cat "$f"
           done
 
-      - name: 💾 Commit & Push
+      - name: 💾 Commit & Push Results
         if: always()
         run: |
           git config user.name  "github-actions[bot]"
@@ -259,3 +282,15 @@ jobs:
             git push
             echo "✅ نتیجه ذخیره شد."
           fi
+
+      - name: 🧹 Cleanup Temporary Files
+        if: always()
+        run: |
+          rm -f scanner.py ranges.txt
+          rm -rf __pycache__ .pytest_cache
+          git checkout -- . 2>/dev/null || true
+          echo "🧹 فایل‌های موقت پاک شدن."
+
+      - name: ✅ Done
+        if: always()
+        run: echo "🎉 عملیات با موفقیت تمام شد — نتایج در پوشه results/ ذخیره شد."

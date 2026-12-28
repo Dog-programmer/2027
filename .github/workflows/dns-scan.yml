@@ -1,0 +1,261 @@
+name: 🔍 DNS TCP/53 Scanner
+
+on:
+  workflow_dispatch:
+    inputs:
+      ranges:
+        description: "📝 IP Range ها (حداکثر ۱۰ تا) — هر خط یک رنج"
+        required: true
+        type: string
+        default: |
+          8.8.8.0/24
+          1.1.1.0/24
+      timeout_minutes:
+        description: "⏱️ حداکثر زمان اجرا (دقیقه) — پیش‌فرض 180"
+        required: false
+        default: "180"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(github.event.inputs.timeout_minutes || '180') }}
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v4
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 📝 Prepare ranges
+        run: |
+          cat > ranges.txt << 'EOF'
+          ${{ github.event.inputs.ranges }}
+          EOF
+          echo "════════ رنج‌های ورودی ════════"
+          cat ranges.txt
+          echo "════════ تعداد: $(grep -c . ranges.txt || echo 0) ════════"
+
+      - name: 📝 Write scanner.py
+        run: |
+          cat > scanner.py << 'PYEOF'
+          #!/usr/bin/env python3
+          # -*- coding: utf-8 -*-
+          import socket, struct, random, os, sys, json, ipaddress
+          from datetime import datetime
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+
+          TCP_PORT = 53
+          CONCURRENCY = 200
+          CONNECT_TIMEOUT = 3
+          READ_TIMEOUT = 5
+          MAX_IPS = 2_000_000
+          TEST_QNAME = "example.com"
+
+          def build_dns_query(domain):
+              txid = random.randint(0, 65535)
+              header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0)
+              qname = b""
+              for label in domain.split("."):
+                  qname += bytes([len(label)]) + label.encode()
+              qname += b"\x00"
+              return header + qname + struct.pack("!HH", 1, 1)
+
+          def parse_dns_response(data):
+              if len(data) < 12:
+                  return False
+              try:
+                  _, flags, _, _, _, _ = struct.unpack("!HHHHHH", data[:12])
+                  return (flags & 0x000F) in (0, 3)
+              except Exception:
+                  return False
+
+          def scan_one(ip):
+              result = {"ip": ip, "dns_ok": False}
+              sock = None
+              try:
+                  sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                  sock.settimeout(CONNECT_TIMEOUT)
+                  sock.connect((ip, TCP_PORT))
+                  query = build_dns_query(TEST_QNAME)
+                  sock.settimeout(READ_TIMEOUT)
+                  sock.sendall(struct.pack("!H", len(query)) + query)
+                  hdr = b""
+                  while len(hdr) < 2:
+                      chunk = sock.recv(2 - len(hdr))
+                      if not chunk:
+                          break
+                      hdr += chunk
+                  if len(hdr) < 2:
+                      return result
+                  resp_len = struct.unpack("!H", hdr)[0]
+                  if resp_len == 0 or resp_len > 4096:
+                      return result
+                  resp = b""
+                  while len(resp) < resp_len:
+                      chunk = sock.recv(resp_len - len(resp))
+                      if not chunk:
+                          break
+                      resp += chunk
+                  if parse_dns_response(resp):
+                      result["dns_ok"] = True
+              except Exception:
+                  pass
+              finally:
+                  if sock:
+                      try:
+                          sock.close()
+                      except Exception:
+                          pass
+              return result
+
+          def to_persian(now):
+              g_y, g_m, g_d = now.year, now.month, now.day
+              g_days = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+              j_y = g_y - 621
+              day_of_year = g_days[g_m - 1] + g_d
+              leap = (g_y % 4 == 0 and g_y % 100 != 0) or (g_y % 400 == 0)
+              if leap and g_m > 2:
+                  day_of_year += 1
+              if day_of_year <= 186:
+                  j_m = (day_of_year - 1) // 31 + 1
+                  j_d = (day_of_year - 1) % 31 + 1
+              else:
+                  n = day_of_year - 186
+                  j_m = (n - 1) // 30 + 7
+                  j_d = (n - 1) % 30 + 1
+              return j_y, j_m, j_d
+
+          def load_ranges(path):
+              if not os.path.exists(path):
+                  return []
+              out = []
+              with open(path, "r", encoding="utf-8") as f:
+                  for line in f:
+                      s = line.strip()
+                      if s and not s.startswith("#"):
+                          out.append(s)
+              return out
+
+          def expand_ips(ranges):
+              ips = []
+              for r in ranges:
+                  r = r.strip()
+                  if "-" in r and "/" not in r:
+                      start, end = [x.strip() for x in r.split("-", 1)]
+                      a = int(ipaddress.IPv4Address(start))
+                      b = int(ipaddress.IPv4Address(end))
+                      for i in range(a, b + 1):
+                          ips.append(str(ipaddress.IPv4Address(i)))
+                          if len(ips) >= MAX_IPS:
+                              return ips
+                  else:
+                      net = ipaddress.ip_network(r, strict=False)
+                      for ip in net:
+                          ips.append(str(ip))
+                          if len(ips) >= MAX_IPS:
+                              return ips
+              return ips
+
+          def main():
+              ranges_file = os.environ.get("RANGES_FILE", "ranges.txt")
+              ranges = load_ranges(ranges_file)
+              if not ranges:
+                  print("❌ هیچ رنجی داده نشده!")
+                  sys.exit(1)
+              print(f"📋 تعداد رنج‌های ورودی: {len(ranges)}")
+              for r in ranges:
+                  print(f"   • {r}")
+              ips = expand_ips(ranges)
+              print(f"🌐 تعداد کل IP برای اسکن: {len(ips):,}")
+              print("─" * 50)
+              t0 = datetime.now()
+              found_ips = []
+              scanned = 0
+              with ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
+                  futs = {ex.submit(scan_one, ip): ip for ip in ips}
+                  for fut in as_completed(futs):
+                      scanned += 1
+                      try:
+                          res = fut.result()
+                      except Exception:
+                          continue
+                      if res["dns_ok"]:
+                          found_ips.append(res["ip"])
+                          print(f"✅ [{scanned}/{len(ips)}] {res['ip']}")
+                      elif scanned % 2000 == 0:
+                          print(f"📊 [{scanned}/{len(ips)}] — یافته: {len(found_ips)}")
+              elapsed = (datetime.now() - t0).total_seconds()
+              print("─" * 50)
+              print(f"🎯 اسکن تمام شد — موفق: {len(found_ips)} — زمان: {elapsed:.1f}s")
+              now = datetime.now()
+              jy, jm, jd = to_persian(now)
+              persian_date = f"{jy:04d}/{jm:02d}/{jd:02d}"
+              persian_time = now.strftime("%H:%M:%S")
+              os.makedirs("results", exist_ok=True)
+              ts = now.strftime("%Y%m%d_%H%M%S")
+              out_file = f"results/dns_tcp53_{ts}.txt"
+              sorted_ips = sorted(found_ips, key=lambda x: ipaddress.IPv4Address(x))
+              with open(out_file, "w", encoding="utf-8") as f:
+                  f.write("🔍 نتیجه اسکن DNS TCP/53\n")
+                  f.write("═" * 56 + "\n")
+                  f.write(f"📅 تاریخ (شمسی): {persian_date}\n")
+                  f.write(f"⏰ ساعت: {persian_time}\n")
+                  f.write(f"🧮 تعداد رنج‌ها: {len(ranges)}\n")
+                  f.write(f"🌐 کل IP اسکن‌شده: {len(ips)}\n")
+                  f.write(f"✅ تعداد DNS Resolver سالم: {len(found_ips)}\n")
+                  f.write(f"⏱️  زمان اجرا: {elapsed:.1f} ثانیه\n")
+                  f.write("═" * 56 + "\n\n")
+                  for ip in sorted_ips:
+                      f.write(f"{ip}\n")
+              print(f"💾 ذخیره شد: {out_file}")
+              summary = {
+                  "persian_date": persian_date,
+                  "persian_time": persian_time,
+                  "ranges_count": len(ranges),
+                  "total_scanned": len(ips),
+                  "found": len(found_ips),
+                  "elapsed_sec": round(elapsed, 1),
+                  "output_file": out_file,
+              }
+              with open("results/latest.json", "w", encoding="utf-8") as f:
+                  json.dump(summary, f, ensure_ascii=False, indent=2)
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+          echo "✅ scanner.py ساخته شد"
+
+      - name: 🚀 Run Scanner
+        run: python -u scanner.py
+        env:
+          PYTHONUNBUFFERED: "1"
+
+      - name: 📄 Show Result
+        if: always()
+        run: |
+          ls -lh results/ || true
+          for f in results/dns_tcp53_*.txt; do
+            [ -f "$f" ] && echo "----- $f -----" && cat "$f"
+          done
+
+      - name: 💾 Commit & Push
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/ || true
+          if git diff --cached --quiet; then
+            echo "ℹ️ تغییری نیست."
+          else
+            TS=$(date +"%Y-%m-%d %H:%M:%S UTC")
+            git commit -m "🔍 DNS Scan Result — $TS"
+            git push
+            echo "✅ نتیجه ذخیره شد."
+          fi

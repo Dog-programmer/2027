@@ -9,7 +9,7 @@ on:
         type: string
         default: ""
       timeout_minutes:
-        description: "⏱️ حداکثر زمان اجرا (دقیقه) — پیش‌فرض 180"
+        description: "⏱️ حداکثر زمان اجرا (دقیقه) — پیش‌فرض ۳ ساعت (180)"
         required: false
         default: "180"
         type: string
@@ -56,8 +56,9 @@ jobs:
           MAX_IPS = 2_000_000
           TEST_QNAME = "example.com"
 
-          # ⏱️ سقف زمان اسکن: 170 دقیقه (۱۰ دقیقه قبل از ۳ ساعت)
-          MAX_SCAN_SECONDS = 170 * 60
+          # ⏱️ سقف زمان اسکن = (timeout ورودی - 10 دقیقه)
+          TIMEOUT_MIN = int(os.environ.get("TIMEOUT_MINUTES", "180"))
+          MAX_SCAN_SECONDS = max(60, (TIMEOUT_MIN - 10) * 60)
 
           def build_dns_query(domain):
               txid = random.randint(0, 65535)
@@ -175,7 +176,7 @@ jobs:
                   print(f"   • {r}")
               ips = expand_ips(ranges)
               print(f"🌐 تعداد کل IP برای اسکن: {len(ips):,}")
-              print(f"⏱️  سقف زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه")
+              print(f"⏱️  سقف زمان اسکن: {MAX_SCAN_SECONDS // 60} دقیقه (۱۰ دقیقه قبل از پایان)")
               print("─" * 50)
 
               t0 = datetime.now()
@@ -187,7 +188,6 @@ jobs:
               with ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
                   futs = {ex.submit(scan_one, ip): ip for ip in ips}
                   for fut in as_completed(futs):
-                      # ⏱️ چک سقف زمان — قبل از ۳ ساعت متوقف میشه
                       if time.time() - start_ts >= MAX_SCAN_SECONDS:
                           aborted = True
                           print("🛑 به سقف زمان رسیدیم — توقف تمیز اسکن...")
@@ -259,6 +259,7 @@ jobs:
         run: python -u scanner.py
         env:
           PYTHONUNBUFFERED: "1"
+          TIMEOUT_MINUTES: ${{ github.event.inputs.timeout_minutes || '180' }}
 
       - name: 📄 Show Result
         if: always()

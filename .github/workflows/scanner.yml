@@ -1,20 +1,6 @@
 name: 🚀 سامانه جامع اسکنر هوشمند (DNS و CDN)
 
 on:
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: "🎯 نوع اسکن را انتخاب کنید:"
-        required: true
-        type: choice
-        default: "🚀 اسکن ۴ ساعته دیتاسنترها برای DNS (قانون ۲۰ ثانیه)"
-        options:
-          - "🚀 اسکن ۴ ساعته دیتاسنترها برای DNS (قانون ۲۰ ثانیه)"
-          - "⚡ اسکن ۲ ساعته آی‌پی تمیز CDN (پورت 443 و تست بین‌الملل)"
-      custom_target:
-        description: "🌐 دامنه SNI برای CDN (پیش‌فرض chatgpt.com):"
-        required: false
-        default: "chatgpt.com"
   issue_comment:
     types: [created]
 
@@ -47,8 +33,6 @@ jobs:
       - name: 🚀 اجرای موتور پرقدرت اسکن
         env:
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_OP: ${{ github.event.inputs.operation }}
-          INPUT_TARGET: ${{ github.event.inputs.custom_target }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           PYTHONUNBUFFERED: "1"
         run: |
@@ -61,8 +45,6 @@ jobs:
           import concurrent.futures
 
           event_name = os.environ.get("EVENT_NAME", "")
-          input_op = os.environ.get("INPUT_OP", "")
-          input_target = os.environ.get("INPUT_TARGET", "chatgpt.com")
           comment_body = os.environ.get("COMMENT_BODY", "").strip()
 
           def gregorian_to_jalali(gy, gm, gd):
@@ -163,10 +145,8 @@ jobs:
                       except: pass
 
           mode = "DNS"
-          if event_name == "issue_comment":
-              if "اسکن-CDN" in comment_body: mode = "CDN"
-          else:
-              if "CDN" in input_op: mode = "CDN"
+          if "اسکن-CDN" in comment_body:
+              mode = "CDN"
 
           start_ts = time.time()
           found_list = []
@@ -175,14 +155,13 @@ jobs:
 
           if mode == "DNS":
               target_ranges = []
-              max_seconds = 230 * 60  # ۴ ساعت
+              max_seconds = 230 * 60
 
-              if event_name == "issue_comment":
-                  lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-                  custom_ranges = [l for l in lines if "/" in l or ("-" in l and not l.startswith("اسکن"))]
-                  if custom_ranges:
-                      target_ranges = custom_ranges
-                      max_seconds = 115 * 60
+              lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
+              custom_ranges = [l for l in lines if "/" in l or ("-" in l and not l.startswith("اسکن"))]
+              if custom_ranges:
+                  target_ranges = custom_ranges
+                  max_seconds = 115 * 60
 
               if not target_ranges:
                   f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
@@ -223,7 +202,6 @@ jobs:
                                       print(f"   💎 کشف شد: {ip}")
                           except: pass
 
-                          # قانون ۲۰ ثانیه
                           if len(ips) > 512 and (time.time() - last_found_ts > 20.0):
                               print(f"   ⏱️ رنج طولانی بود و بیش از ۲۰ ثانیه پاسخی نیامد؛ انتقال به رنج بعدی...")
                               for f in futures: f.cancel()
@@ -241,7 +219,7 @@ jobs:
                   for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)): f.write(f"{ip}\n")
 
           elif mode == "CDN":
-              sni = input_target.strip()
+              sni = "chatgpt.com"
               port = 443
               path = "/"
               timeout = 3.0
@@ -250,13 +228,12 @@ jobs:
               os.makedirs(out_dir, exist_ok=True)
 
               custom_ranges = []
-              if event_name == "issue_comment":
-                  lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-                  for l in lines:
-                      if "دامنه:" in l or "sni:" in l.lower(): sni = l.split(":", 1)[1].strip()
-                      elif "پورت:" in l or "port:" in l.lower(): port = int(l.split(":", 1)[1].strip())
-                      elif "مسیر:" in l or "path:" in l.lower(): path = l.split(":", 1)[1].strip()
-                      elif "/" in l or ("-" in l and not l.startswith("اسکن")): custom_ranges.append(l)
+              lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
+              for l in lines:
+                  if "دامنه:" in l or "sni:" in l.lower(): sni = l.split(":", 1)[1].strip()
+                  elif "پورت:" in l or "port:" in l.lower(): port = int(l.split(":", 1)[1].strip())
+                  elif "مسیر:" in l or "path:" in l.lower(): path = l.split(":", 1)[1].strip()
+                  elif "/" in l or ("-" in l and not l.startswith("اسکن")): custom_ranges.append(l)
 
               if not custom_ranges:
                   custom_ranges = ["185.143.232.0/22", "94.101.182.0/24", "185.215.232.0/22", "188.114.96.0/20"]
@@ -267,7 +244,7 @@ jobs:
               random.shuffle(all_ips)
 
               print(f"🌐 اسکنر CDN فعال شد | دامنه: {sni} | پورت: {port} | مسیر: {path}")
-              print(f"📦 تعداد کل آی‌پی‌ها: {len(all_ips):,} | کارگرهای همزمان: 20")
+              print(f"📦 تعداد کل آی‌پی‌ها: {len(all_ips):,} | کارگرهای همزمان: 25")
               print("═" * 70)
 
               with concurrent.futures.ThreadPoolExecutor(max_workers=25) as executor:
@@ -316,7 +293,7 @@ jobs:
             echo "✅ فایل‌ها با موفقیت ذخیره شدند."
           fi
 
-      - name: 💬 ریپلای خودکار در Issue (اگر از کامنت اجرا شده باشد)
+      - name: 💬 ریپلای خودکار در Issue
         if: github.event_name == 'issue_comment'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

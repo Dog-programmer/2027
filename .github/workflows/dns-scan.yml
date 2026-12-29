@@ -2,6 +2,14 @@ name: 🔍 DNS TCP/53 Scanner (CottenDNS & WhiteDNS Engine)
 
 on:
   workflow_dispatch:
+    inputs:
+      scan_info:
+        description: "📋 مشخصات: پورت 53/TCP | ۱۰ رنج موازی | توقف دقیقه ۲۳۰ | ذخیره در پوشه دی ان اس"
+        required: true
+        type: choice
+        default: "🚀 اجرای اسکن ۴ ساعته (۱۰ رنج همزمان - صید حداکثری مخصوص تونل)"
+        options:
+          - "🚀 اجرای اسکن ۴ ساعته (۱۰ رنج همزمان - صید حداکثری مخصوص تونل)"
 
 permissions:
   contents: write
@@ -35,7 +43,7 @@ jobs:
           from datetime import datetime
           from concurrent.futures import ThreadPoolExecutor
 
-          # ⚙️ تنظیمات موتور طبق Akamai و استانداردهای CottenDNS / WhiteDNS
+          # ⚙️ تنظیمات پورتکل و عملکرد (منطبق با Akamai و استانداردهای CottenDNS / WhiteDNS)
           TCP_PORT = 53
           TIMEOUT_SEC = 2              # تایم‌اوت ۲ ثانیه‌ای برای پاسخگویی سریع
           CONCURRENT_WORKERS = 100     # ۱۰۰ کارگر همزمان بدون فشار نامتعارف به منابع
@@ -68,7 +76,6 @@ jobs:
               return jy, jm, jd
 
           def build_dns_query(domain):
-              """ساخت بسته DNS بر اساس استانداردهای تفکیک بازگشتی تونل"""
               txid = random.randint(0, 65535)
               header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0)
               qname = b""
@@ -78,20 +85,19 @@ jobs:
               return header + qname + struct.pack("!HH", 1, 1)
 
           def parse_dns_response(data):
-              """اعتبارسنجی ریزالور سالم مطابق رفتارهای کلاینت WhiteDNS/CottenDNS"""
               if len(data) < 12:
                   return False
               try:
                   _, flags, _, ancount, _, _ = struct.unpack("!HHHHHH", data[:12])
                   qr = (flags >> 15) & 1
                   rcode = flags & 0x000F
-                  ra = (flags >> 7) & 1  # Recursion Available
+                  ra = (flags >> 7) & 1
 
-                  # پاسخ باید موفق، دارای RA و حداقل ۱ رکورد پاسخ واقعی باشد
+                  # اعتبارسنجی پاسخ سالم برای تونل
                   if qr != 1 or rcode != 0 or ancount < 1 or ra != 1:
                       return False
 
-                  # حذف پاسخ‌های آلوده فایروال (10.10.34.x) یا لوپ‌بک
+                  # فیلتر کردن صفحات فیک فایروال (10.10.34.x) یا لوپ‌بک
                   if b"\n\n\"" in data or b"\x7f\x00\x00\x01" in data or b"\x00\x00\x00\x00" in data:
                       return False
 
@@ -161,7 +167,6 @@ jobs:
               return None
 
           def expand_single_range(r):
-              """تولید فهرست آی‌پی برای یک رنج خاص"""
               ips = []
               try:
                   if "-" in r and "/" not in r:
@@ -179,7 +184,6 @@ jobs:
               return ips
 
           def interleave_batch_ips(batch_ranges):
-              """ترکیب آی‌پی‌های ۱۰ رنج به صورت چرخشی (Round-Robin) جهت اسکن همزمان"""
               range_lists = [expand_single_range(r) for r in batch_ranges]
               max_len = max((len(l) for l in range_lists), default=0)
               interleaved = []
@@ -198,14 +202,13 @@ jobs:
               with open(target_file, "r", encoding="utf-8") as f:
                   raw_lines = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
-              # حذف کامل تکراری‌ها و شافل تصادفی
               unique_ranges = list(dict.fromkeys(raw_lines))
               random.shuffle(unique_ranges)
 
               print(f"📄 فایل '{target_file}' با {len(unique_ranges):,} رنج یکتا و تصادفی بارگذاری شد.")
               print("═" * 65)
               print(f"⚙️ تنظیمات: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
-              print(f"📦 حالت اسکن: بسته‌های ۱۰ تایی همزمان (Interleaved)")
+              print(f"📦 ساختار اسکن: بسته‌های ۱۰ تایی همزمان (Interleaved)")
               print(f"⏱️ سقف زمان: ۲۳۰ دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)")
               print("═" * 65)
 
@@ -215,10 +218,7 @@ jobs:
               completed_ranges_count = 0
               aborted = False
 
-              # آماده‌سازی دیسک موقت برای ذخیره لحظه‌ای
               vault_file = open(DISK_VAULT, "w", encoding="utf-8")
-
-              # تقسیم رنج‌ها به بسته‌های ۱۰ تایی
               batches = [unique_ranges[i:i + BATCH_RANGES_COUNT] for i in range(0, len(unique_ranges), BATCH_RANGES_COUNT)]
 
               for batch_idx, current_batch in enumerate(batches, 1):
@@ -226,7 +226,7 @@ jobs:
                       aborted = True
                       break
 
-                  print(f"\n🚀 [بسته {batch_idx:,}] در حال آغاز اسکن {len(current_batch)} رنج به صورت همزمان:")
+                  print(f"\n🚀 [بسته {batch_idx:,}] آغاز اسکن همزمان {len(current_batch)} رنج:")
                   for r in current_batch:
                       size = get_range_size(r)
                       print(f"   ├─ رنج: {r:<20} ({size:,} آی‌پی)")
@@ -236,7 +236,6 @@ jobs:
                   batch_found = 0
 
                   with ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
-                      # صف کاری بهینه
                       active_futures = set()
                       ip_iter = iter(batch_ips)
                       for _ in range(CONCURRENT_WORKERS * 2):
@@ -273,7 +272,6 @@ jobs:
                               except Exception:
                                   pass
 
-                              # گزارش سبک پیشرفت درون بسته
                               if batch_scanned % 5000 == 0:
                                   print(f"   📊 پیشرفت بسته: {batch_scanned:,}/{len(batch_ips):,} | کشف در این بسته: {batch_found} | کل سالم تا الان: {len(found_ips_set):,}")
 
@@ -297,7 +295,6 @@ jobs:
               print(f"⏱️ زمان واقعی اجرا: {round(elapsed / 60, 1)} دقیقه")
               print("═" * 65)
 
-              # تاریخ و ساعت دقیق شمسی پایانی
               now = datetime.now()
               jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
               persian_date_str = f"{jy:04d}-{jm:02d}-{jd:02d}"

@@ -34,18 +34,25 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           COMMENT_BODY: ${{ github.event.comment.body }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
           PYTHONUNBUFFERED: "1"
         run: |
           ulimit -n 65535 || true
           mkdir -p "پوشه دی ان اس" "پوشه آی پی تمیز سی دی ان"
 
           python3 - << 'PYENGINE'
-          import socket, ssl, struct, random, os, sys, ipaddress, time
+          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse
           from datetime import datetime
           import concurrent.futures
 
           event_name = os.environ.get("EVENT_NAME", "")
           comment_body = os.environ.get("COMMENT_BODY", "").strip()
+
+          def clean_digits(text):
+              p_digits = "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩"
+              e_digits = "01234567890123456789"
+              return text.translate(str.maketrans(p_digits, e_digits))
 
           def gregorian_to_jalali(gy, gm, gd):
               g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
@@ -74,13 +81,14 @@ jobs:
           def expand_range(r):
               ips = []
               try:
-                  if "-" in r and "/" not in r:
-                      start, end = [x.strip() for x in r.split("-", 1)]
+                  clean_r = clean_digits(r)
+                  if "-" in clean_r and "/" not in clean_r:
+                      start, end = [x.strip() for x in clean_r.split("-", 1)]
                       a = int(ipaddress.IPv4Address(start))
                       b = int(ipaddress.IPv4Address(end))
                       for i in range(a, b + 1): ips.append(str(ipaddress.IPv4Address(i)))
                   else:
-                      net = ipaddress.ip_network(r, strict=False)
+                      net = ipaddress.ip_network(clean_r, strict=False)
                       for ip in (net.hosts() if net.num_addresses > 2 else net): ips.append(str(ip))
               except: pass
               return ips
@@ -158,7 +166,7 @@ jobs:
               max_seconds = 230 * 60
 
               lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-              custom_ranges = [l for l in lines if "/" in l or ("-" in l and not l.startswith("اسکن"))]
+              custom_ranges = [clean_digits(l) for l in lines if "/" in l or ("-" in l and not l.startswith("اسکن"))]
               if custom_ranges:
                   target_ranges = custom_ranges
                   max_seconds = 115 * 60
@@ -167,7 +175,7 @@ jobs:
                   f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
                   if os.path.exists(f_name):
                       with open(f_name, "r", encoding="utf-8") as f:
-                          target_ranges = [l.strip() for l in f if l.strip() and not l.strip().startswith("#")]
+                          target_ranges = [clean_digits(l.strip()) for l in f if l.strip() and not l.strip().startswith("#")]
 
               target_ranges = list(dict.fromkeys(target_ranges))
               random.shuffle(target_ranges)
@@ -229,11 +237,42 @@ jobs:
 
               custom_ranges = []
               lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-              for l in lines:
-                  if "دامنه:" in l or "sni:" in l.lower(): sni = l.split(":", 1)[1].strip()
-                  elif "پورت:" in l or "port:" in l.lower(): port = int(l.split(":", 1)[1].strip())
-                  elif "مسیر:" in l or "path:" in l.lower(): path = l.split(":", 1)[1].strip()
-                  elif "/" in l or ("-" in l and not l.startswith("اسکن")): custom_ranges.append(l)
+
+              # پارسر منعطف و هوشمند برای ورودی‌های چسبیده و بدون فاصله
+              for line in lines:
+                  norm = line.replace("：", ":")
+                  lower_norm = norm.lower()
+
+                  # بررسی دامنه / آدرس / SNI
+                  if any(k in lower_norm for k in ["دامنه", "ادرس", "آدرس", "sni", "host", "domain"]):
+                      sep = ":" if ":" in norm else ("=" if "=" in norm else "")
+                      if sep:
+                          val = norm.split(sep, 1)[1].strip()
+                          if val: sni = val
+                      continue
+
+                  # بررسی پورت
+                  if any(k in lower_norm for k in ["پورت", "port"]):
+                      sep = ":" if ":" in norm else ("=" if "=" in norm else "")
+                      if sep:
+                          val = clean_digits(norm.split(sep, 1)[1].strip())
+                          try: port = int(val)
+                          except: pass
+                      continue
+
+                  # بررسی مسیر (Path)
+                  if any(k in lower_norm for k in ["مسیر", "path"]):
+                      sep = ":" if ":" in norm else ("=" if "=" in norm else "")
+                      if sep:
+                          val = norm.split(sep, 1)[1].strip()
+                          if val:
+                              if not val.startswith("/"): val = "/" + val
+                              path = val
+                      continue
+
+                  # بررسی رنج‌های آی‌پی
+                  if "/" in norm or ("-" in norm and not norm.startswith("اسکن")):
+                      custom_ranges.append(clean_digits(norm))
 
               if not custom_ranges:
                   custom_ranges = ["185.143.232.0/22", "94.101.182.0/24", "185.215.232.0/22", "188.114.96.0/20"]
@@ -270,15 +309,22 @@ jobs:
 
           elapsed_min = round((time.time() - start_ts) / 60, 1)
 
-          # ذخیره استاندارد متغیرها با کوتیشن برای Bash
+          # تولید لینک مستقیم و قابل کلیک فایل در گیت‌هاب
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          branch = os.environ.get("GITHUB_REF_NAME", "main")
+          if not branch or "/" in branch: branch = "main"
+          encoded_path = urllib.parse.quote(out_file)
+          file_url = f"https://github.com/{repo}/blob/{branch}/{encoded_path}"
+
+          # ذخیره متغیرها جهت استفاده در مرحله ریپلای
           with open("summary.env", "w", encoding="utf-8") as f:
               f.write(f'SCAN_MODE="{mode}"\n')
               f.write(f'TOTAL_TESTED="{total_tested:,}"\n')
               f.write(f'TOTAL_FOUND="{len(found_list):,}"\n')
               f.write(f'ELAPSED_MIN="{elapsed_min}"\n')
               f.write(f'OUT_FILE="{out_file}"\n')
+              f.write(f'FILE_URL="{file_url}"\n')
 
-          # ذخیره مستقیم در GITHUB_ENV جهت دسترس‌پذیری در سایر مراحل
           gh_env_file = os.environ.get("GITHUB_ENV")
           if gh_env_file:
               with open(gh_env_file, "a", encoding="utf-8") as f:
@@ -287,6 +333,7 @@ jobs:
                   f.write(f"TOTAL_FOUND={len(found_list):,}\n")
                   f.write(f"ELAPSED_MIN={elapsed_min}\n")
                   f.write(f"OUT_FILE={out_file}\n")
+                  f.write(f"FILE_URL={file_url}\n")
           PYENGINE
 
       - name: 💾 ذخیره و پوش نتایج در مخزن
@@ -320,7 +367,8 @@ jobs:
           * **🌐 تعداد کل آی‌پی‌های بررسی‌شده:** $TOTAL_TESTED
           * **💎 تعداد کشف‌شده‌های سالم:** **$TOTAL_FOUND**
           * **⏱️ مدت زمان اجرای اسکن:** $ELAPSED_MIN دقیقه
-          * **📁 مسیر فایل خروجی در مخزن:** \`$OUT_FILE\`
+          * **📁 مسیر فایل خروجی در مخزن:** [\`$OUT_FILE\`]($FILE_URL)
+          * **🔗 لینک مستقیم دانلود و مشاهده فایل:** [👉 برای باز شدن فایل نتایج اینجا کلیک کنید 👈]($FILE_URL)
           ═════════════════════════════════════
           ✅ تمامی نتایج در مخزن کامیت و ذخیره شدند."
           else

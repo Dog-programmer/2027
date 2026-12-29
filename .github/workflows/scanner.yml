@@ -269,12 +269,24 @@ jobs:
                   for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)): f.write(f"{ip}\n")
 
           elapsed_min = round((time.time() - start_ts) / 60, 1)
+
+          # ذخیره استاندارد متغیرها با کوتیشن برای Bash
           with open("summary.env", "w", encoding="utf-8") as f:
-              f.write(f"SCAN_MODE={mode}\n")
-              f.write(f"TOTAL_TESTED={total_tested:,}\n")
-              f.write(f"TOTAL_FOUND={len(found_list):,}\n")
-              f.write(f"ELAPSED_MIN={elapsed_min}\n")
-              f.write(f"OUT_FILE={out_file}\n")
+              f.write(f'SCAN_MODE="{mode}"\n')
+              f.write(f'TOTAL_TESTED="{total_tested:,}"\n')
+              f.write(f'TOTAL_FOUND="{len(found_list):,}"\n')
+              f.write(f'ELAPSED_MIN="{elapsed_min}"\n')
+              f.write(f'OUT_FILE="{out_file}"\n')
+
+          # ذخیره مستقیم در GITHUB_ENV جهت دسترس‌پذیری در سایر مراحل
+          gh_env_file = os.environ.get("GITHUB_ENV")
+          if gh_env_file:
+              with open(gh_env_file, "a", encoding="utf-8") as f:
+                  f.write(f"SCAN_MODE={mode}\n")
+                  f.write(f"TOTAL_TESTED={total_tested:,}\n")
+                  f.write(f"TOTAL_FOUND={len(found_list):,}\n")
+                  f.write(f"ELAPSED_MIN={elapsed_min}\n")
+                  f.write(f"OUT_FILE={out_file}\n")
           PYENGINE
 
       - name: 💾 ذخیره و پوش نتایج در مخزن
@@ -289,6 +301,7 @@ jobs:
             echo "ℹ️ تغییری برای ذخیره نبود."
           else
             git commit -m "🔍 ثبت خودکار نتایج جدید اسکنر"
+            git pull --rebase origin main || true
             git push
             echo "✅ فایل‌ها با موفقیت ذخیره شدند."
           fi

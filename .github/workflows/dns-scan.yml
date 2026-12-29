@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       scan_info:
-        description: "📋 پورت 53 TCP پایدار | گزارش رنج به رنج | توقف دقیقه ۲۳۰ | ذخیره در پوشه دی ان اس"
+        description: "📋 پورت 53 TCP | صید حداکثری ریزالور | توقف دقیقه ۲۳۰ | ذخیره در پوشه دی ان اس"
         required: true
         type: choice
-        default: "🚀 اجرای اسکن هوشمند دیتاسنترها (موتور WhiteDNS و CottenDNS)"
+        default: "🚀 شروع اسکن پرقدرت ۴ ساعته (صید حداکثری مخصوص تونل)"
         options:
-          - "🚀 اجرای اسکن هوشمند دیتاسنترها (موتور WhiteDNS و CottenDNS)"
+          - "🚀 شروع اسکن پرقدرت ۴ ساعته (صید حداکثری مخصوص تونل)"
 
 permissions:
   contents: write
@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: 📝 ساخت موتور بهینه و گزارش‌گر رنج‌به‌رنج
+      - name: 📝 ساخت موتور پیشرفته و پرصید
         run: |
           cat > scanner.py << 'PYEOF'
           #!/usr/bin/env python3
@@ -44,10 +44,11 @@ jobs:
           from datetime import datetime
           import concurrent.futures
 
-          # ⚙️ تنظیمات پایدار بدون پکت‌لاس و بدون حساس کردن فایروال
+          # ⚙️ تنظیمات پرقدرت و بهینه
           TCP_PORT = 53
-          TIMEOUT_SEC = 2              # تایم‌اوت ۲ ثانیه‌ای طبق مشخصات کلاینت
-          CONCURRENT_WORKERS = 120     # نرخ ایده‌آل برای جلوگیری از دراپ پکت توسط فایروال ایران
+          CONNECT_TIMEOUT = 2.0        # تایم‌اوت اتصال ۲ ثانیه (منطبق بر Akamai)
+          READ_TIMEOUT = 2.5           # مهلت کافی برای دریافت پاسخ تفکیک بازگشتی
+          CONCURRENT_WORKERS = 140     # نرخ بهینه جهت جلوگیری از دراپ پکت توسط فایروال
 
           # ⏱️ سقف زمان: ۲۳۰ دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)
           MAX_SCAN_SECONDS = 230 * 60
@@ -86,7 +87,7 @@ jobs:
               return header + qname + struct.pack("!HH", 1, 1)
 
           def parse_dns_response(data):
-              """اعتبارسنجی پاسخ سالم برای استفاده در تونل DNS (WhiteDNS / CottenDNS)"""
+              """بررسی دقیق استاندارد RFC 1035 برای کلاینت‌های WhiteDNS و CottenDNS"""
               if len(data) < 12:
                   return False
               try:
@@ -94,12 +95,12 @@ jobs:
                   qr = (flags >> 15) & 1
                   rcode = flags & 0x000F
 
-                  # سرور باید زنده باشد و پاسخ معتبر بدهد
+                  # باید یک پاسخ واقعی بدون خطای سیستمی باشد
                   if qr != 1 or rcode not in (0, 3):
                       return False
 
-                  # فیلتر کردن صفحات مسدودسازی پیوندها و لوپ‌بک
-                  if b"\n\n\"" in data or b"\x7f\x00\x00\x01" in data or b"\x00\x00\x00\x00" in data:
+                  # فیلتر کردن صفحات مسدودسازی پیوندها (10.10.34.34/35/36) و لوپ‌بک
+                  if b"\x0a\x0a\x22\x22" in data or b"\x0a\x0a\x22\x23" in data or b"\x0a\x0a\x22\x24" in data or b"\x7f\x00\x00\x01" in data:
                       return False
 
                   return True
@@ -112,11 +113,15 @@ jobs:
               try:
                   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                   sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                  sock.settimeout(TIMEOUT_SEC)
+                  sock.settimeout(CONNECT_TIMEOUT)
                   sock.connect((ip, TCP_PORT))
                   
+                  # ارسال درخواست استاندارد
                   query = build_dns_query(TEST_QNAME)
                   sock.sendall(struct.pack("!H", len(query)) + query)
+                  
+                  # مهلت اختصاصی برای تفکیک و پاسخ
+                  sock.settimeout(READ_TIMEOUT)
                   
                   hdr = b""
                   while len(hdr) < 2:
@@ -157,6 +162,25 @@ jobs:
                       return c
               return None
 
+          def prepare_subnets_pool(raw_ranges):
+              """خردسازی رنج‌های بزرگ به بسته‌های حداکثر /23 (512 آی‌پی) جهت پایش روان و عدم توقف"""
+              pool = []
+              for r in raw_ranges:
+                  try:
+                      if "-" in r and "/" not in r:
+                          pool.append(r)
+                      else:
+                          net = ipaddress.ip_network(r, strict=False)
+                          if net.prefixlen < 23:
+                              for sub in net.subnets(new_prefix=23):
+                                  pool.append(str(sub))
+                          else:
+                              pool.append(str(net))
+                  except Exception:
+                      continue
+              random.shuffle(pool)
+              return pool
+
           def expand_single_range(r):
               ips = []
               try:
@@ -183,12 +207,13 @@ jobs:
               with open(target_file, "r", encoding="utf-8") as f:
                   raw_ranges = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
-              unique_ranges = list(dict.fromkeys(raw_ranges))
-              random.shuffle(unique_ranges)
+              unique_raw = list(dict.fromkeys(raw_ranges))
+              subnets_pool = prepare_subnets_pool(unique_raw)
 
-              print(f"📄 فایل '{target_file}' با {len(unique_ranges):,} رنج آماده اسکن شد.")
+              print(f"📄 فایل '{target_file}' با {len(unique_raw):,} رنج ورودی شناسایی شد.")
+              print(f"🧩 آماده‌سازی {len(subnets_pool):,} بلوک اسکن روان (حداکثر ۵۱۲ آی‌پی در هر بلوک).")
               print("═" * 70)
-              print(f"⚙️ تنظیمات پایدار: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
+              print(f"⚙️ تنظیمات: پورت {TCP_PORT} TCP | کارگرهای همزمان: {CONCURRENT_WORKERS}")
               print(f"⏱️ سقف زمان: ۲۳۰ دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)")
               print("═" * 70)
 
@@ -200,18 +225,18 @@ jobs:
 
               vault_file = open(DISK_VAULT, "w", encoding="utf-8")
 
-              for r_idx, r in enumerate(unique_ranges, 1):
+              for r_idx, r in enumerate(subnets_pool, 1):
                   if time.time() - start_time >= MAX_SCAN_SECONDS:
                       aborted = True
-                      print("\n🛑 زمان مجاز (دقیقه ۲۳۰) به پایان رسید — توقف تمیز...")
+                      print("\n🛑 زمان مجاز اسکن (دقیقه ۲۳۰) به پایان رسید — توقف خودکار...")
                       break
 
                   ips = expand_single_range(r)
                   if not ips:
                       continue
 
-                  print(f"\n🔍 [{r_idx:,}/{len(unique_ranges):,}] در حال بررسی رنج: {r:<20} ({len(ips):,} آی‌پی)...")
-                  range_found_count = 0
+                  print(f"\n🔍 [{r_idx:,}/{len(subnets_pool):,}] در حال بررسی رنج: {r:<20} ({len(ips):,} آی‌پی)...")
+                  range_found = 0
 
                   with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
                       future_to_ip = {executor.submit(scan_one, ip): ip for ip in ips}
@@ -222,7 +247,7 @@ jobs:
                               res = future.result()
                               if res["dns_ok"] and res["ip"] not in found_ips_set:
                                   found_ips_set.add(res["ip"])
-                                  range_found_count += 1
+                                  range_found += 1
                                   vault_file.write(f"{res['ip']}\n")
                                   vault_file.flush()
                                   print(f"   💎 کشف شد: {res['ip']}")
@@ -237,9 +262,9 @@ jobs:
 
                   completed_ranges_count += 1
 
-                  # گزارش نتیجه پایان رنج با علامت‌های مشخص
-                  if range_found_count > 0:
-                      print(f"   ✅ پایان رنج {r} | یافته‌های این رنج: {range_found_count} | 🏆 کل ریزالورهای سالم تا الان: {len(found_ips_set):,}")
+                  # گزارش نتیجه رنج با تیک سبز یا ضربدر به همراه جمع کل زنده
+                  if range_found > 0:
+                      print(f"   ✅ پایان رنج {r} | یافته‌های این رنج: {range_found} | 🏆 کل ریزالورهای سالم تا الان: {len(found_ips_set):,}")
                   else:
                       print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل ریزالورهای سالم تا الان: {len(found_ips_set):,}")
 
@@ -251,9 +276,9 @@ jobs:
               print("\n" + "═" * 70)
               status_text = "🛑 متوقف‌شده با قانون زمان ۲۳۰ دقیقه" if aborted else "✅ تمام رنج‌ها کامل اسکن شد"
               print(f"🎯 وضعیت نهایی: {status_text}")
-              print(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} رنج")
+              print(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} بلوک")
               print(f"🌐 کل آی‌پی‌های بررسی‌شده: {total_scanned:,}")
-              print(f"💎 کل ریزالورهای سالم مخصوص تونل: {len(found_ips_set):,}")
+              print(f"💎 کل ریزالورهای کشف‌شده: {len(found_ips_set):,}")
               print(f"⏱️ زمان واقعی اجرا: {round(elapsed / 60, 1)} دقیقه")
               print("═" * 70)
 
@@ -263,6 +288,7 @@ jobs:
               persian_time_str = now.strftime("%H-%M-%S")
               persian_time_display = now.strftime("%H:%M:%S")
 
+              # ایجاد تضمینی پوشه در صورت عدم وجود (حتی اگر دستی پاک شده باشد)
               os.makedirs(OUTPUT_DIR, exist_ok=True)
               
               filename = f"[{len(found_ips_set)}_ریزالور_تونل]__{persian_date_str}__ساعت_{persian_time_str}.txt"
@@ -275,7 +301,7 @@ jobs:
                   f.write("═" * 65 + "\n")
                   f.write(f"📅 تاریخ پایانی (شمسی): {jy:04d}/{jm:02d}/{jd:02d}\n")
                   f.write(f"⏰ ساعت پایانی اسکن (به ثانیه): {persian_time_display}\n")
-                  f.write(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} رنج\n")
+                  f.write(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} بلوک\n")
                   f.write(f"🌐 کل IP های اسکن‌شده: {total_scanned:,}\n")
                   f.write(f"✅ تعداد DNS Resolver های سالم: {len(found_ips_set):,}\n")
                   f.write(f"⏱️ مدت زمان اجرای اسکن: {round(elapsed / 60, 1)} دقیقه\n")
@@ -284,12 +310,12 @@ jobs:
                   for ip in sorted_ips:
                       f.write(f"{ip}\n")
 
-              print(f"💾 نتیجه نهایی با موفقیت در مخزن ذخیره شد:\n   📁 {file_path}")
+              print(f"💾 نتیجه نهایی با موفقیت در پوشه ذخیره شد:\n   📁 {file_path}")
 
           if __name__ == "__main__":
               main()
           PYEOF
-          echo "✅ موتور با موفقیت به‌روزرسانی شد."
+          echo "✅ موتور با موفقیت آماده شد."
 
       - name: 🚀 اجرای اسکنر هوشمند
         run: |
@@ -305,6 +331,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           
+          # ساخت پوشه در لایه گیت اگر وجود نداشت
+          mkdir -p "پوشه دی ان اس"
           git add "پوشه دی ان اس" || true
           
           if git diff --cached --quiet; then
@@ -312,7 +340,7 @@ jobs:
           else
             git commit -m "🔍 ثبت ریزالورهای دیتاسنتر در پوشه دی ان اس"
             git push
-            echo "✅ فایل نتیجه با موفقیت کامیت و به مخزن پوش شد."
+            echo "✅ فایل با موفقیت پوش شد."
           fi
 
       - name: 🧹 پاک‌سازی

@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       scan_info:
-        description: "📋 پورت 53 TCP پرسرعت | دیتاسنترهای ایران | توقف دقیقه ۲۳۰ | ذخیره در پوشه دی ان اس"
+        description: "📋 پورت 53 TCP پایدار | گزارش رنج به رنج | توقف دقیقه ۲۳۰ | ذخیره در پوشه دی ان اس"
         required: true
         type: choice
-        default: "⚡ شروع اسکن توربو ۴ ساعته دیتاسنترها (صید حداکثری WhiteDNS و CottenDNS)"
+        default: "🚀 اجرای اسکن هوشمند دیتاسنترها (موتور WhiteDNS و CottenDNS)"
         options:
-          - "⚡ شروع اسکن توربو ۴ ساعته دیتاسنترها (صید حداکثری WhiteDNS و CottenDNS)"
+          - "🚀 اجرای اسکن هوشمند دیتاسنترها (موتور WhiteDNS و CottenDNS)"
 
 permissions:
   contents: write
@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: 📝 ساخت موتور پرسرعت اسکنر دیتاسنترها
+      - name: 📝 ساخت موتور بهینه و گزارش‌گر رنج‌به‌رنج
         run: |
           cat > scanner.py << 'PYEOF'
           #!/usr/bin/env python3
@@ -44,10 +44,10 @@ jobs:
           from datetime import datetime
           import concurrent.futures
 
-          # ⚙️ تنظیمات پرسرعت (استفاده حداکثری از پورت گیگابیت و رم runner)
+          # ⚙️ تنظیمات پایدار بدون پکت‌لاس و بدون حساس کردن فایروال
           TCP_PORT = 53
-          TIMEOUT_SEC = 2              # تایم‌اوت ۲ ثانیه‌ای طبق مشخصات
-          CONCURRENT_WORKERS = 250     # ۲۵۰ کارگر همزمان برای افزایش چشمگیر سرعت اسکن
+          TIMEOUT_SEC = 2              # تایم‌اوت ۲ ثانیه‌ای طبق مشخصات کلاینت
+          CONCURRENT_WORKERS = 120     # نرخ ایده‌آل برای جلوگیری از دراپ پکت توسط فایروال ایران
 
           # ⏱️ سقف زمان: ۲۳۰ دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)
           MAX_SCAN_SECONDS = 230 * 60
@@ -94,7 +94,7 @@ jobs:
                   qr = (flags >> 15) & 1
                   rcode = flags & 0x000F
 
-                  # باید حتما پاسخ DNS با کد NOERROR یا NXDOMAIN باشد (اثبات زنده بودن سرور DNS)
+                  # سرور باید زنده باشد و پاسخ معتبر بدهد
                   if qr != 1 or rcode not in (0, 3):
                       return False
 
@@ -157,22 +157,22 @@ jobs:
                       return c
               return None
 
-          def ip_stream_generator(ranges_list):
-              """استریم پیوسته آی‌پی‌های رنج‌های دیتاسنتری بدون پر شدن رم"""
-              for r in ranges_list:
-                  try:
-                      if "-" in r and "/" not in r:
-                          start, end = [x.strip() for x in r.split("-", 1)]
-                          a = int(ipaddress.IPv4Address(start))
-                          b = int(ipaddress.IPv4Address(end))
-                          for i in range(a, b + 1):
-                              yield str(ipaddress.IPv4Address(i))
-                      else:
-                          net = ipaddress.ip_network(r, strict=False)
-                          for ip in (net.hosts() if net.num_addresses > 2 else net):
-                              yield str(ip)
-                  except Exception:
-                      continue
+          def expand_single_range(r):
+              ips = []
+              try:
+                  if "-" in r and "/" not in r:
+                      start, end = [x.strip() for x in r.split("-", 1)]
+                      a = int(ipaddress.IPv4Address(start))
+                      b = int(ipaddress.IPv4Address(end))
+                      for i in range(a, b + 1):
+                          ips.append(str(ipaddress.IPv4Address(i)))
+                  else:
+                      net = ipaddress.ip_network(r, strict=False)
+                      for ip in (net.hosts() if net.num_addresses > 2 else net):
+                          ips.append(str(ip))
+              except Exception:
+                  pass
+              return ips
 
           def main():
               target_file = find_ranges_file()
@@ -183,81 +183,79 @@ jobs:
               with open(target_file, "r", encoding="utf-8") as f:
                   raw_ranges = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
-              # حذف رنج‌های تکراری و شافل تصادفی
               unique_ranges = list(dict.fromkeys(raw_ranges))
               random.shuffle(unique_ranges)
 
-              print(f"📄 فایل '{target_file}' با {len(unique_ranges):,} رنج خالص دیتاسنتری بارگذاری شد.")
-              print("═" * 65)
-              print(f"⚡ تنظیمات توربو: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
+              print(f"📄 فایل '{target_file}' با {len(unique_ranges):,} رنج آماده اسکن شد.")
+              print("═" * 70)
+              print(f"⚙️ تنظیمات پایدار: پورت {TCP_PORT} TCP | تایم‌اوت {TIMEOUT_SEC}s | کارگرهای همزمان: {CONCURRENT_WORKERS}")
               print(f"⏱️ سقف زمان: ۲۳۰ دقیقه (توقف خودکار ۱۰ دقیقه قبل از ۴ ساعت)")
-              print("═" * 65)
+              print("═" * 70)
 
               start_time = time.time()
               found_ips_set = set()
               total_scanned = 0
+              completed_ranges_count = 0
               aborted = False
 
               vault_file = open(DISK_VAULT, "w", encoding="utf-8")
-              ip_gen = ip_stream_generator(unique_ranges)
 
-              with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
-                  active_futures = set()
-                  # تزریق اولیه صف با ۵۰۰ تسک آماده
-                  for _ in range(CONCURRENT_WORKERS * 2):
-                      try:
-                          active_futures.add(executor.submit(scan_one, next(ip_gen)))
-                      except StopIteration:
-                          break
+              for r_idx, r in enumerate(unique_ranges, 1):
+                  if time.time() - start_time >= MAX_SCAN_SECONDS:
+                      aborted = True
+                      print("\n🛑 زمان مجاز (دقیقه ۲۳۰) به پایان رسید — توقف تمیز...")
+                      break
 
-                  while active_futures:
-                      if time.time() - start_time >= MAX_SCAN_SECONDS:
-                          aborted = True
-                          print("\n🛑 زمان مجاز (دقیقه ۲۳۰) به پایان رسید — توقف ایمن و آماده‌سازی ذخیره‌سازی...")
-                          for f in active_futures:
-                              f.cancel()
-                          break
+                  ips = expand_single_range(r)
+                  if not ips:
+                      continue
 
-                      # سیستم بدون تأخیر (Zero Sleep) با استفاده از هماهنگ‌ساز داخلی سیستم‌عامل
-                      done, _ = concurrent.futures.wait(
-                          active_futures,
-                          return_when=concurrent.futures.FIRST_COMPLETED,
-                          timeout=1.0
-                      )
+                  print(f"\n🔍 [{r_idx:,}/{len(unique_ranges):,}] در حال بررسی رنج: {r:<20} ({len(ips):,} آی‌پی)...")
+                  range_found_count = 0
 
-                      for f in done:
-                          active_futures.remove(f)
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENT_WORKERS) as executor:
+                      future_to_ip = {executor.submit(scan_one, ip): ip for ip in ips}
+                      
+                      for future in concurrent.futures.as_completed(future_to_ip):
                           total_scanned += 1
-
                           try:
-                              res = f.result()
+                              res = future.result()
                               if res["dns_ok"] and res["ip"] not in found_ips_set:
                                   found_ips_set.add(res["ip"])
+                                  range_found_count += 1
                                   vault_file.write(f"{res['ip']}\n")
                                   vault_file.flush()
-                                  print(f"💎 [{len(found_ips_set):,}] DNS سالم مخصوص تونل کشف شد: {res['ip']}")
+                                  print(f"   💎 کشف شد: {res['ip']}")
                           except Exception:
                               pass
 
-                          if total_scanned % 5000 == 0:
-                              print(f"📊 وضعیت پیشرفت توربو: {total_scanned:,} آی‌پی تست شد — کل ریزالورهای سالم: {len(found_ips_set):,}")
+                          if time.time() - start_time >= MAX_SCAN_SECONDS:
+                              aborted = True
+                              for f in future_to_ip:
+                                  f.cancel()
+                              break
 
-                          if not aborted:
-                              try:
-                                  next_ip = next(ip_gen)
-                                  active_futures.add(executor.submit(scan_one, next_ip))
-                              except StopIteration:
-                                  pass
+                  completed_ranges_count += 1
+
+                  # گزارش نتیجه پایان رنج با علامت‌های مشخص
+                  if range_found_count > 0:
+                      print(f"   ✅ پایان رنج {r} | یافته‌های این رنج: {range_found_count} | 🏆 کل ریزالورهای سالم تا الان: {len(found_ips_set):,}")
+                  else:
+                      print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل ریزالورهای سالم تا الان: {len(found_ips_set):,}")
+
+                  if aborted:
+                      break
 
               vault_file.close()
               elapsed = time.time() - start_time
-              print("\n" + "═" * 65)
+              print("\n" + "═" * 70)
               status_text = "🛑 متوقف‌شده با قانون زمان ۲۳۰ دقیقه" if aborted else "✅ تمام رنج‌ها کامل اسکن شد"
               print(f"🎯 وضعیت نهایی: {status_text}")
+              print(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} رنج")
               print(f"🌐 کل آی‌پی‌های بررسی‌شده: {total_scanned:,}")
-              print(f"💎 کل ریزالورهای کشف‌شده: {len(found_ips_set):,}")
+              print(f"💎 کل ریزالورهای سالم مخصوص تونل: {len(found_ips_set):,}")
               print(f"⏱️ زمان واقعی اجرا: {round(elapsed / 60, 1)} دقیقه")
-              print("═" * 65)
+              print("═" * 70)
 
               now = datetime.now()
               jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
@@ -277,6 +275,7 @@ jobs:
                   f.write("═" * 65 + "\n")
                   f.write(f"📅 تاریخ پایانی (شمسی): {jy:04d}/{jm:02d}/{jd:02d}\n")
                   f.write(f"⏰ ساعت پایانی اسکن (به ثانیه): {persian_time_display}\n")
+                  f.write(f"🧮 رنج‌های اسکن‌شده: {completed_ranges_count:,} رنج\n")
                   f.write(f"🌐 کل IP های اسکن‌شده: {total_scanned:,}\n")
                   f.write(f"✅ تعداد DNS Resolver های سالم: {len(found_ips_set):,}\n")
                   f.write(f"⏱️ مدت زمان اجرای اسکن: {round(elapsed / 60, 1)} دقیقه\n")
@@ -290,9 +289,9 @@ jobs:
           if __name__ == "__main__":
               main()
           PYEOF
-          echo "✅ موتور توربو با موفقیت ساخته شد."
+          echo "✅ موتور با موفقیت به‌روزرسانی شد."
 
-      - name: 🚀 اجرای اسکنر فوق‌سریع توربو
+      - name: 🚀 اجرای اسکنر هوشمند
         run: |
           ulimit -n 65535 || true
           python -u scanner.py

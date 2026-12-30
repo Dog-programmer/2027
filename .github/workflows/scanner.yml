@@ -497,351 +497,357 @@ jobs:
 
               return True, st, latency_ms
 
-          # =================== Mode Detection ===================
-          has_cdn_cmd = "اسکن-CDN" in comment_body
-          has_dns_cmd = "اسکن-DNS" in comment_body
+          # =================== Main Execution ===================
+          def main():
+              has_cdn_cmd = "اسکن-CDN" in comment_body
+              has_dns_cmd = "اسکن-DNS" in comment_body
 
-          if not has_cdn_cmd and not has_dns_cmd:
-              raw_lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-              has_any_range = any(is_valid_range(l) for l in raw_lines)
-              if not has_any_range:
-                  print("ℹ️ کامنت فاقد دستور اسکن است؛ عملیات نادیده گرفته شد.")
-                  set_gh_env({"SKIP_COMMENT": "true", "SCAN_STATUS": "SKIPPED"})
-                  sys.exit(0)
-
-          mode = "CDN" if has_cdn_cmd else "DNS"
-          start_ts = time.time()
-          found_list = []
-          total_tested = 0
-          out_file = ""
-
-          if mode == "DNS":
-              target_ranges = []
-              max_seconds = 235 * 60  # 3h55m (5 minutes before 4 hours)
-
-              lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
-              custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
-              is_manual_dns = bool(custom_ranges)
-              if is_manual_dns:
-                  target_ranges = custom_ranges
-                  max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
-
-              if not target_ranges:
-                  f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
-                  if os.path.exists(f_name):
-                      with open(f_name, "r", encoding="utf-8") as f:
-                          target_ranges = [clean_digits(l.strip()) for l in f if l.strip() and not l.strip().startswith("#") and is_valid_range(l.strip())]
-                  else:
-                      abort_with_error("فایل رنج پیش‌فرض `1234.txt` یا `1234` در مخزن پیدا نشد.", "DNS")
-
-              target_ranges = list(dict.fromkeys(target_ranges))
-              if not target_ranges:
-                  abort_with_error("هیچ رنج IPv4 معتبری برای اسکن یافت نشد.", "DNS")
-
-              # ارسال ریپلای فوری شروع اسکن به کاربر
-              dns_label = "DNS دستی (۲ ساعته)" if is_manual_dns else "DNS رندوم کامل (۴ ساعته)"
-              notify_scan_started(
-                  dns_label,
-                  max_seconds,
-                  f"**📦 تعداد رنج‌ها:** `{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
-              )
-
-              random.shuffle(target_ranges)
-              truth = init_dns_truth()
-
-              print(f"🚀 شروع اسکن هوشمند DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
-              print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج")
-              print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']}) | ضدجعل NXDOMAIN")
-              print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه (۵ دقیقه قبل از پایان مهلت) | قانون ۲۰ ثانیه فعال")
-              print("═" * 70)
-
-              out_dir = "پوشه دی ان اس"
-              os.makedirs(out_dir, exist_ok=True)
-
-              state_lock = threading.Lock()
-              print_lock = threading.Lock()
-              found_set = set()
-              stop_event = threading.Event()
-              total_ranges = len(target_ranges)
-
-              def scan_one_range(r_idx: int, r: str, ip_executor: concurrent.futures.ThreadPoolExecutor):
-                  nonlocal total_tested
-                  if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
+              if not has_cdn_cmd and not has_dns_cmd:
+                  raw_lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
+                  has_any_range = any(is_valid_range(l) for l in raw_lines)
+                  if not has_any_range:
+                      print("ℹ️ کامنت فاقد دستور اسکن است؛ عملیات نادیده گرفته شد.")
+                      set_gh_env({"SKIP_COMMENT": "true", "SCAN_STATUS": "SKIPPED"})
                       return
 
-                  r_size = get_range_size(r)
-                  if r_size == 0:
-                      return
+              mode = "CDN" if has_cdn_cmd else "DNS"
+              start_ts = time.time()
+              found_list = []
+              stats = {"tested": 0}
+              out_file = ""
 
-                  with print_lock:
-                      print(f"🔍 [{r_idx:,}/{total_ranges:,}] شروع اسکن همزمان رنج: {r:<20} ({r_size:,} آی‌پی)")
+              if mode == "DNS":
+                  target_ranges = []
+                  max_seconds = 235 * 60  # 3h55m (5 minutes before 4 hours)
 
-                  range_found = 0
-                  last_found_ts = time.time()
-                  ip_gen = iter_range_ips(r)
-                  in_flight = {}
-                  max_pending_per_range = 16
-                  skipped_20s = False
+                  lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
+                  custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
+                  is_manual_dns = bool(custom_ranges)
+                  if is_manual_dns:
+                      target_ranges = custom_ranges
+                      max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
 
-                  def fill_queue():
-                      while len(in_flight) < max_pending_per_range:
-                          if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
-                              break
-                          if r_size > 512 and (time.time() - last_found_ts > 20.0):
-                              break
-                          try:
-                              ip = next(ip_gen)
-                          except StopIteration:
-                              break
-                          fut = ip_executor.submit(scan_dns_tunnel_core, ip, truth)
-                          in_flight[fut] = ip
+                  if not target_ranges:
+                      f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
+                      if os.path.exists(f_name):
+                          with open(f_name, "r", encoding="utf-8") as f:
+                              target_ranges = [clean_digits(l.strip()) for l in f if l.strip() and not l.strip().startswith("#") and is_valid_range(l.strip())]
+                      else:
+                          abort_with_error("فایل رنج پیش‌فرض `1234.txt` یا `1234` در مخزن پیدا نشد.", "DNS")
 
-                  fill_queue()
-                  while in_flight:
+                  target_ranges = list(dict.fromkeys(target_ranges))
+                  if not target_ranges:
+                      abort_with_error("هیچ رنج IPv4 معتبری برای اسکن یافت نشد.", "DNS")
+
+                  dns_label = "DNS دستی (۲ ساعته)" if is_manual_dns else "DNS رندوم کامل (۴ ساعته)"
+                  notify_scan_started(
+                      dns_label,
+                      max_seconds,
+                      f"**📦 تعداد رنج‌ها:** `{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
+                  )
+
+                  random.shuffle(target_ranges)
+                  truth = init_dns_truth()
+
+                  print("🚀 شروع اسکن هوشمند DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
+                  print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج")
+                  print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']}) | ضدجعل NXDOMAIN")
+                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه (۵ دقیقه قبل از پایان مهلت) | قانون ۲۰ ثانیه فعال")
+                  print("═" * 70)
+
+                  out_dir = "پوشه دی ان اس"
+                  os.makedirs(out_dir, exist_ok=True)
+
+                  state_lock = threading.Lock()
+                  print_lock = threading.Lock()
+                  found_set = set()
+                  stop_event = threading.Event()
+                  total_ranges = len(target_ranges)
+
+                  def scan_one_range(r_idx: int, r: str, ip_executor: concurrent.futures.ThreadPoolExecutor):
                       if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
-                          for f in in_flight:
-                              f.cancel()
-                          break
+                          return
 
-                      if r_size > 512 and (time.time() - last_found_ts > 20.0):
-                          skipped_20s = True
-                          for f in in_flight:
-                              f.cancel()
-                          break
+                      r_size = get_range_size(r)
+                      if r_size == 0:
+                          return
 
-                      done, _ = concurrent.futures.wait(
-                          in_flight.keys(),
-                          timeout=1.0,
-                          return_when=concurrent.futures.FIRST_COMPLETED,
-                      )
-                      for fut in done:
-                          ip = in_flight.pop(fut)
-                          with state_lock:
-                              total_tested += 1
-                          try:
-                              if fut.result():
-                                  with state_lock:
-                                      is_new = ip not in found_set
-                                      if is_new:
-                                          found_set.add(ip)
-                                          found_list.append(ip)
-                                  if is_new:
-                                      range_found += 1
-                                      last_found_ts = time.time()
-                                      with print_lock:
-                                          print(f"   💎 کشف رزالور تونل‌پذیر ({r}): {ip}")
-                          except Exception:
-                              pass
+                      with print_lock:
+                          print(f"🔍 [{r_idx:,}/{total_ranges:,}] شروع اسکن همزمان رنج: {r:<20} ({r_size:,} آی‌پی)")
+
+                      range_found = 0
+                      last_found_ts = time.time()
+                      ip_gen = iter_range_ips(r)
+                      in_flight = {}
+                      max_pending_per_range = 16
+                      skipped_20s = False
+
+                      def fill_queue():
+                          while len(in_flight) < max_pending_per_range:
+                              if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
+                                  break
+                              if r_size > 512 and (time.time() - last_found_ts > 20.0):
+                                  break
+                              try:
+                                  ip = next(ip_gen)
+                              except StopIteration:
+                                  break
+                              fut = ip_executor.submit(scan_dns_tunnel_core, ip, truth)
+                              in_flight[fut] = ip
 
                       fill_queue()
+                      while in_flight:
+                          if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
+                              for f in in_flight:
+                                  f.cancel()
+                              break
 
-                  with print_lock:
-                      total_now = len(found_set)
-                      if skipped_20s:
-                          print(f"   ⏱️ رنج {r} پس از ۲۰ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
-                      elif range_found > 0:
-                          print(f"   ✅ پایان رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                          if r_size > 512 and (time.time() - last_found_ts > 20.0):
+                              skipped_20s = True
+                              for f in in_flight:
+                                  f.cancel()
+                              break
+
+                          done, _ = concurrent.futures.wait(
+                              in_flight.keys(),
+                              timeout=1.0,
+                              return_when=concurrent.futures.FIRST_COMPLETED,
+                          )
+                          for fut in done:
+                              ip = in_flight.pop(fut)
+                              with state_lock:
+                                  stats["tested"] += 1
+                              try:
+                                  if fut.result():
+                                      with state_lock:
+                                          is_new = ip not in found_set
+                                          if is_new:
+                                              found_set.add(ip)
+                                              found_list.append(ip)
+                                      if is_new:
+                                          range_found += 1
+                                          last_found_ts = time.time()
+                                          with print_lock:
+                                              print(f"   💎 کشف رزالور تونل‌پذیر ({r}): {ip}")
+                              except Exception:
+                                  pass
+
+                          fill_queue()
+
+                      with print_lock:
+                          total_now = len(found_set)
+                          if skipped_20s:
+                              print(f"   ⏱️ رنج {r} پس از ۲۰ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                          elif range_found > 0:
+                              print(f"   ✅ پایان رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                          else:
+                              print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل: {total_now:,}")
+
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=320) as ip_executor:
+                      with concurrent.futures.ThreadPoolExecutor(max_workers=20) as range_executor:
+                          range_futures = []
+                          for r_idx, r in enumerate(target_ranges, 1):
+                              if time.time() - start_ts >= max_seconds:
+                                  stop_event.set()
+                                  break
+                              range_futures.append(range_executor.submit(scan_one_range, r_idx, r, ip_executor))
+
+                          while range_futures:
+                              if time.time() - start_ts >= max_seconds:
+                                  stop_event.set()
+                                  break
+                              done, not_done = concurrent.futures.wait(range_futures, timeout=2.0)
+                              range_futures = list(not_done)
+
+                  p_date, p_file_time, p_disp_time = get_date_time()
+                  out_file = f"{out_dir}/[{len(found_list)}_ریزالور_تونل_TCP53]__{p_date}__ساعت_{p_file_time}.txt"
+                  with open(out_file, "w", encoding="utf-8") as f:
+                      f.write(
+                          f"🔍 نتایج اسکن رزالورهای قابل تونل‌سازی DNS TCP/53 (WhiteDNS / CottenDNS)\n"
+                          f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
+                          f"کل آی‌پی تست‌شده: {stats['tested']:,}\n"
+                          f"کل ریزالورهای سالم: {len(found_list):,}\n"
+                          + "═" * 45 + "\n\n"
+                      )
+                      for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
+                          f.write(f"{ip}\n")
+
+              elif mode == "CDN":
+                  sni = "chatgpt.com"
+                  port = 443
+                  path = "/"
+                  timeout = 4.5
+                  max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
+                  out_dir = "پوشه آی پی تمیز سی دی ان"
+                  os.makedirs(out_dir, exist_ok=True)
+
+                  custom_ranges = []
+                  raw_lines = comment_body.splitlines()
+
+                  domain_keys = {"دامنه", "ادرس", "آدرس", "sni", "host", "domain"}
+                  port_keys = {"پورت", "port"}
+                  path_keys = {"مسیر", "path"}
+                  all_keys = domain_keys | port_keys | path_keys
+
+                  for raw_line in raw_lines:
+                      raw_line = raw_line.rstrip("\r")
+                      if not raw_line.strip():
+                          continue
+
+                      if any(ch.isspace() for ch in raw_line):
+                          abort_with_error(
+                              f"خط دارای فاصله غیرمجاز است: `{raw_line}`\n"
+                              "در دستور `اسکن-CDN` نباید هیچ فاصله‌ای (قبل، بعد یا بین کلید و مقدار) وجود داشته باشد.\n"
+                              "فرمت صحیح:\n"
+                              "```text\nاسکن-CDN\nدامنه:chatgpt.com\nپورت:443\nمسیر:/\n185.143.232.0/22\n```",
+                              "CDN",
+                          )
+
+                      if raw_line == "اسکن-CDN":
+                          continue
+
+                      if "=" in raw_line and ":" not in raw_line:
+                          abort_with_error(
+                              f"علامت `=` مجاز نیست؛ از `:` بدون فاصله استفاده کنید: `{raw_line}`",
+                              "CDN",
+                          )
+
+                      if ":" in raw_line:
+                          key, val = raw_line.split(":", 1)
+                          key_low = key.lower()
+                          if key_low not in all_keys:
+                              abort_with_error(f"کلید ناشناخته در دستور: `{raw_line}`", "CDN")
+                          if not val:
+                              abort_with_error(f"مقدار این خط خالی است: `{raw_line}`", "CDN")
+
+                          if key_low in domain_keys:
+                              sni = val
+                          elif key_low in port_keys:
+                              clean_port = clean_digits(val)
+                              try:
+                                  port = int(clean_port)
+                                  if not (1 <= port <= 65535):
+                                      raise ValueError()
+                              except ValueError:
+                                  abort_with_error(f"شماره پورت نامعتبر است: `{raw_line}`", "CDN")
+                          elif key_low in path_keys:
+                              if not val.startswith("/"):
+                                  abort_with_error(f"مسیر باید با `/` شروع شود (مثال `مسیر:/`): `{raw_line}`", "CDN")
+                              path = val
+                          continue
+
+                      if is_valid_range(raw_line):
+                          custom_ranges.append(clean_digits(raw_line))
                       else:
-                          print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل: {total_now:,}")
+                          abort_with_error(
+                              f"فرمت خط نامعتبر است: `{raw_line}`\n"
+                              "مطمئن شوید کلیدها با `:` و بدون فاصله نوشته شده باشند (مثل `دامنه:chatgpt.com`) یا رنج IPv4 معتبر باشد.",
+                              "CDN",
+                          )
 
-              with concurrent.futures.ThreadPoolExecutor(max_workers=320) as ip_executor:
-                  with concurrent.futures.ThreadPoolExecutor(max_workers=20) as range_executor:
-                      range_futures = []
-                      for r_idx, r in enumerate(target_ranges, 1):
-                          if time.time() - start_ts >= max_seconds:
-                              stop_event.set()
-                              break
-                          range_futures.append(range_executor.submit(scan_one_range, r_idx, r, ip_executor))
+                  if not custom_ranges:
+                      custom_ranges = ["185.143.232.0/22", "94.101.182.0/24", "185.215.232.0/22", "188.114.96.0/20"]
 
-                      while range_futures:
-                          if time.time() - start_ts >= max_seconds:
-                              stop_event.set()
-                              break
-                          done, not_done = concurrent.futures.wait(range_futures, timeout=2.0)
-                          range_futures = list(not_done)
+                  all_ips = []
+                  for r in custom_ranges:
+                      all_ips.extend(iter_range_ips(r))
+                  all_ips = list(dict.fromkeys(all_ips))
+                  random.shuffle(all_ips)
 
-              p_date, p_file_time, p_disp_time = get_date_time()
-              out_file = f"{out_dir}/[{len(found_list)}_ریزالور_تونل_TCP53]__{p_date}__ساعت_{p_file_time}.txt"
-              with open(out_file, "w", encoding="utf-8") as f:
-                  f.write(
-                      f"🔍 نتایج اسکن رزالورهای قابل تونل‌سازی DNS TCP/53 (WhiteDNS / CottenDNS)\n"
-                      f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
-                      f"کل آی‌پی تست‌شده: {total_tested:,}\n"
-                      f"کل ریزالورهای سالم: {len(found_list):,}\n"
-                      + "═" * 45 + "\n\n"
+                  notify_scan_started(
+                      "CDN واقعی (SNI - ۲ ساعته)",
+                      max_seconds,
+                      f"**🎯 دامنه/پورت/مسیر:** `{sni}:{port}{path}` | **📦 تعداد آی‌پی:** `{len(all_ips):,}`"
                   )
-                  for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
-                      f.write(f"{ip}\n")
 
-          elif mode == "CDN":
-              sni = "chatgpt.com"
-              port = 443
-              path = "/"
-              timeout = 3.5
-              max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
-              out_dir = "پوشه آی پی تمیز سی دی ان"
-              os.makedirs(out_dir, exist_ok=True)
+                  baseline = build_cdn_baseline(sni, port, path)
 
-              custom_ranges = []
-              raw_lines = comment_body.splitlines()
+                  print(f"🌐 اسکنر واقعی SNI/CDN فعال شد | دامنه: {sni} | پورت: {port} | مسیر: {path}")
+                  print(f"📦 تعداد کل آی‌پی‌ها: {len(all_ips):,} | سقف زمان: {max_seconds // 60} دقیقه | کارگرهای همزمان: 25")
+                  print("═" * 70)
 
-              domain_keys = {"دامنه", "ادرس", "آدرس", "sni", "host", "domain"}
-              port_keys = {"پورت", "port"}
-              path_keys = {"مسیر", "path"}
-              all_keys = domain_keys | port_keys | path_keys
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=25) as executor:
+                      in_flight = {}
+                      ip_iter = iter(all_ips)
 
-              for raw_line in raw_lines:
-                  raw_line = raw_line.rstrip("\r")
-                  if not raw_line.strip():
-                      continue
+                      def fill_cdn():
+                          while len(in_flight) < 50:
+                              if time.time() - start_ts >= max_seconds:
+                                  break
+                              try:
+                                  ip = next(ip_iter)
+                              except StopIteration:
+                                  break
+                              in_flight[executor.submit(scan_cdn_core, ip, sni, port, path, timeout, baseline)] = ip
 
-                  if any(ch.isspace() for ch in raw_line):
-                      abort_with_error(
-                          f"خط دارای فاصله غیرمجاز است: `{raw_line}`\n"
-                          "در دستور `اسکن-CDN` نباید هیچ فاصله‌ای (قبل، بعد یا بین کلید و مقدار) وجود داشته باشد.\n"
-                          "فرمت صحیح:\n"
-                          "```text\nاسکن-CDN\nدامنه:chatgpt.com\nپورت:443\nمسیر:/\n185.143.232.0/22\n```",
-                          "CDN",
-                      )
-
-                  if raw_line == "اسکن-CDN":
-                      continue
-
-                  if "=" in raw_line and ":" not in raw_line:
-                      abort_with_error(
-                          f"علامت `=` مجاز نیست؛ از `:` بدون فاصله استفاده کنید: `{raw_line}`",
-                          "CDN",
-                      )
-
-                  if ":" in raw_line:
-                      key, val = raw_line.split(":", 1)
-                      key_low = key.lower()
-                      if key_low not in all_keys:
-                          abort_with_error(f"کلید ناشناخته در دستور: `{raw_line}`", "CDN")
-                      if not val:
-                          abort_with_error(f"مقدار این خط خالی است: `{raw_line}`", "CDN")
-
-                      if key_low in domain_keys:
-                          sni = val
-                      elif key_low in port_keys:
-                          clean_port = clean_digits(val)
-                          try:
-                              port = int(clean_port)
-                              if not (1 <= port <= 65535):
-                                  raise ValueError()
-                          except ValueError:
-                              abort_with_error(f"شماره پورت نامعتبر است: `{raw_line}`", "CDN")
-                      elif key_low in path_keys:
-                          if not val.startswith("/"):
-                              abort_with_error(f"مسیر باید با `/` شروع شود (مثال `مسیر:/`): `{raw_line}`", "CDN")
-                          path = val
-                      continue
-
-                  if is_valid_range(raw_line):
-                      custom_ranges.append(clean_digits(raw_line))
-                  else:
-                      abort_with_error(
-                          f"فرمت خط نامعتبر است: `{raw_line}`\n"
-                          "مطمئن شوید کلیدها با `:` و بدون فاصله نوشته شده باشند (مثل `دامنه:chatgpt.com`) یا رنج IPv4 معتبر باشد.",
-                          "CDN",
-                      )
-
-              if not custom_ranges:
-                  custom_ranges = ["185.143.232.0/22", "94.101.182.0/24", "185.215.232.0/22", "188.114.96.0/20"]
-
-              all_ips = []
-              for r in custom_ranges:
-                  all_ips.extend(iter_range_ips(r))
-              all_ips = list(dict.fromkeys(all_ips))
-              random.shuffle(all_ips)
-
-              # ارسال ریپلای فوری شروع اسکن به کاربر
-              notify_scan_started(
-                  "CDN واقعی (SNI - ۲ ساعته)",
-                  max_seconds,
-                  f"**🎯 دامنه/پورت/مسیر:** `{sni}:{port}{path}` | **📦 تعداد آی‌پی:** `{len(all_ips):,}`"
-              )
-
-              baseline = build_cdn_baseline(sni, port, path)
-
-              print(f"🌐 اسکنر واقعی SNI/CDN فعال شد | دامنه: {sni} | پورت: {port} | مسیر: {path}")
-              print(f"📦 تعداد کل آی‌پی‌ها: {len(all_ips):,} | سقف زمان: {max_seconds // 60} دقیقه | کارگرهای همزمان: 25")
-              print("═" * 70)
-
-              with concurrent.futures.ThreadPoolExecutor(max_workers=25) as executor:
-                  in_flight = {}
-                  ip_iter = iter(all_ips)
-
-                  def fill_cdn():
-                      while len(in_flight) < 50:
-                          if time.time() - start_ts >= max_seconds:
-                              break
-                          try:
-                              ip = next(ip_iter)
-                          except StopIteration:
-                              break
-                          in_flight[executor.submit(scan_cdn_core, ip, sni, port, path, timeout, baseline)] = ip
-
-                  fill_cdn()
-                  while in_flight:
-                      if time.time() - start_ts >= max_seconds:
-                          for f in in_flight:
-                              f.cancel()
-                          break
-                      done, _ = concurrent.futures.wait(
-                          in_flight.keys(),
-                          timeout=1.0,
-                          return_when=concurrent.futures.FIRST_COMPLETED,
-                      )
-                      for fut in done:
-                          ip = in_flight.pop(fut)
-                          total_tested += 1
-                          try:
-                              ok, st, lat = fut.result()
-                              if ok:
-                                  found_list.append(ip)
-                                  print(f"   ⚡ آی‌پی تمیز واقعی کشف شد: {ip:<16} | HTTP {st} | {lat}ms | SNI: {sni}")
-                          except Exception:
-                              pass
-
-                          if total_tested % 500 == 0:
-                              print(f"📊 وضعیت پیشرفت: {total_tested:,}/{len(all_ips):,} | آی‌پی‌های تمیز: {len(found_list):,}")
                       fill_cdn()
+                      while in_flight:
+                          if time.time() - start_ts >= max_seconds:
+                              for f in in_flight:
+                                  f.cancel()
+                              break
+                          done, _ = concurrent.futures.wait(
+                              in_flight.keys(),
+                              timeout=1.0,
+                              return_when=concurrent.futures.FIRST_COMPLETED,
+                          )
+                          for fut in done:
+                              ip = in_flight.pop(fut)
+                              stats["tested"] += 1
+                              try:
+                                  ok, st, lat = fut.result()
+                                  if ok:
+                                      found_list.append(ip)
+                                      print(f"   ⚡ آی‌پی تمیز واقعی کشف شد: {ip:<16} | HTTP {st} | {lat}ms | SNI: {sni}")
+                              except Exception:
+                                  pass
 
-              p_date, p_file_time, p_disp_time = get_date_time()
-              safe_sni = "".join(c if c.isalnum() or c in ".-_" else "_" for c in sni)
-              out_file = f"{out_dir}/[{len(found_list)}_آی‌پی_تمیز]__{safe_sni}__{p_date}__ساعت_{p_file_time}.txt"
-              with open(out_file, "w", encoding="utf-8") as f:
-                  f.write(
-                      f"🌐 نتایج اسکن آی‌پی تمیز CDN (تایید واقعی TLS/SNI + HTTP)\n"
-                      f"🎯 دامنه: {sni} | پورت: {port} | مسیر: {path}\n"
-                      f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
-                      f"کل تست‌شده: {total_tested:,}\n"
-                      f"کل آی‌پی تمیز: {len(found_list):,}\n"
-                      + "═" * 45 + "\n\n"
-                  )
-                  for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
-                      f.write(f"{ip}\n")
+                              if stats["tested"] % 500 == 0:
+                                  print(f"📊 وضعیت پیشرفت: {stats['tested']:,}/{len(all_ips):,} | آی‌پی‌های تمیز: {len(found_list):,}")
+                          fill_cdn()
 
-          elapsed_min = round((time.time() - start_ts) / 60, 1)
+                  p_date, p_file_time, p_disp_time = get_date_time()
+                  safe_sni = "".join(c if c.isalnum() or c in ".-_" else "_" for c in sni)
+                  out_file = f"{out_dir}/[{len(found_list)}_آی‌پی_تمیز]__{safe_sni}__{p_date}__ساعت_{p_file_time}.txt"
+                  with open(out_file, "w", encoding="utf-8") as f:
+                      f.write(
+                          f"🌐 نتایج اسکن آی‌پی تمیز CDN (تایید واقعی TLS/SNI + HTTP)\n"
+                          f"🎯 دامنه: {sni} | پورت: {port} | مسیر: {path}\n"
+                          f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
+                          f"کل تست‌شده: {stats['tested']:,}\n"
+                          f"کل آی‌پی تمیز: {len(found_list):,}\n"
+                          + "═" * 45 + "\n\n"
+                      )
+                      for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
+                          f.write(f"{ip}\n")
 
-          repo = os.environ.get("GITHUB_REPOSITORY", "")
-          branch = os.environ.get("DEFAULT_BRANCH") or os.environ.get("GITHUB_REF_NAME", "main")
-          if not branch or "/" in branch:
-              branch = "main"
-          encoded_path = urllib.parse.quote(out_file)
-          file_url = f"https://github.com/{repo}/blob/{branch}/{encoded_path}"
+              elapsed_min = round((time.time() - start_ts) / 60, 1)
 
-          set_gh_env({
-              "SCAN_STATUS": "SUCCESS",
-              "SCAN_MODE": mode,
-              "TOTAL_TESTED": f"{total_tested:,}",
-              "TOTAL_FOUND": f"{len(found_list):,}",
-              "ELAPSED_MIN": f"{elapsed_min}",
-              "OUT_FILE": out_file,
-              "FILE_URL": file_url,
-              "SKIP_COMMENT": "false",
-          })
+              repo = os.environ.get("GITHUB_REPOSITORY", "")
+              branch = os.environ.get("DEFAULT_BRANCH") or os.environ.get("GITHUB_REF_NAME", "main")
+              if not branch or "/" in branch:
+                  branch = "main"
+              encoded_path = urllib.parse.quote(out_file)
+              file_url = f"https://github.com/{repo}/blob/{branch}/{encoded_path}"
+
+              set_gh_env({
+                  "SCAN_STATUS": "SUCCESS",
+                  "SCAN_MODE": mode,
+                  "TOTAL_TESTED": f"{stats['tested']:,}",
+                  "TOTAL_FOUND": f"{len(found_list):,}",
+                  "ELAPSED_MIN": f"{elapsed_min}",
+                  "OUT_FILE": out_file,
+                  "FILE_URL": file_url,
+                  "SKIP_COMMENT": "false",
+              })
+
+          if __name__ == "__main__":
+              try:
+                  main()
+              except SystemExit:
+                  raise
+              except Exception as exc:
+                  abort_with_error(f"خطای غیرمنتظره در موتور اسکن: `{exc}`", "ERROR")
           PYENGINE
 
       - name: 💾 ذخیره و پوش نتایج در مخزن

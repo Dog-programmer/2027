@@ -97,38 +97,26 @@ jobs:
                   jd = 1 + ((days - 186) % 30)
               return jy, jm, jd
 
-          def format_jalali_dt(dt):
-              jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
-              return f"{jy:04d}-{jm:02d}-{jd:02d}", f"{jy:04d}/{jm:02d}/{jd:02d}", dt.strftime("%H-%M-%S"), dt.strftime("%H:%M:%S")
-
           def get_date_time():
               tehran_tz = timezone(timedelta(hours=3, minutes=30))
               now = datetime.now(tehran_tz)
-              j_dash, _, f_time, disp_time = format_jalali_dt(now)
-              return j_dash, f_time, disp_time
+              jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
+              return f"{jy:04d}-{jm:02d}-{jd:02d}", now.strftime("%H-%M-%S"), now.strftime("%H:%M:%S")
 
-          def notify_scan_started(mode_label: str, max_seconds: int, details_line: str):
+          def notify_scan_started(mode_label: str, window_label: str, details_val: str):
               issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
               if not issue_num:
                   return
-              tehran_tz = timezone(timedelta(hours=3, minutes=30))
-              now_dt = datetime.now(tehran_tz)
-              end_dt = now_dt + timedelta(seconds=max_seconds)
-              _, start_jdate, _, start_time = format_jalali_dt(now_dt)
-              _, end_jdate, _, end_time = format_jalali_dt(end_dt)
               runner_ip = os.environ.get("RUNNER_IP", "نامشخص")
-              max_min = max_seconds // 60
-
               msg = (
-                  f"### 🚀 رفیق، اکشنز اسکنر فعال شد!\n"
-                  f"═════════════════════════════════════\n"
-                  f"* **نوع عملیات:** {mode_label}\n"
-                  f"* **🌍 آی‌پی سرور اسکنر:** `{runner_ip}`\n"
-                  f"* {details_line}\n"
-                  f"* **🟢 زمان شروع (تهران):** `{start_jdate}` ساعت `{start_time}`\n"
-                  f"* **🏁 زمان پایان (حداکثر {max_min} دقیقه):** تاریخ شمسی **`{end_jdate}`** ساعت **`{end_time}`**\n"
-                  f"═════════════════════════════════════\n"
-                  f"⏳ رفیق اسکن در تاریخ شمسی **{end_jdate}** ساعت **{end_time}** (و اگر رنج‌ها زودتر تمام شوند، سریع‌تر) به پایان می‌رسه و **لینک فایل نتیجه** رو همین‌جا برات می‌فرستم."
+                  f"### 🚀 رفیق، اسکنر فعال شد!\n\n"
+                  f"| مشخصات | وضعیت |\n"
+                  f"| :--- | :--- |\n"
+                  f"| **عملیات** | {mode_label} |\n"
+                  f"| **آی‌پی سرور** | `{runner_ip}` |\n"
+                  f"| **محدوده هدف** | {details_val} |\n"
+                  f"| **فرصت اسکن** | {window_label} |\n\n"
+                  f"⏳ هر تعداد رنج که در این فرصت بررسی شود ذخیره شده و بلافاصله پس از پایان، **لینک فایل نتیجه** همین‌جا ارسال می‌شود."
               )
               try:
                   subprocess.run(
@@ -518,14 +506,14 @@ jobs:
 
               if mode == "DNS":
                   target_ranges = []
-                  max_seconds = 235 * 60  # 3h55m (5 minutes before 4 hours)
+                  max_seconds = 235 * 60  # تا ۴ ساعت (۵ دقیقه حاشیه امن)
 
                   lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
                   custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
                   is_manual_dns = bool(custom_ranges)
                   if is_manual_dns:
                       target_ranges = custom_ranges
-                      max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
+                      max_seconds = 118 * 60  # تا ۲ ساعت فرصت
 
                   if not target_ranges:
                       f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
@@ -539,11 +527,12 @@ jobs:
                   if not target_ranges:
                       abort_with_error("هیچ رنج IPv4 معتبری برای اسکن یافت نشد.", "DNS")
 
-                  dns_label = "DNS دستی (۲ ساعته)" if is_manual_dns else "DNS رندوم کامل (۴ ساعته)"
+                  dns_label = "DNS دستی (TCP/53)" if is_manual_dns else "DNS رندوم کامل (TCP/53)"
+                  window_label = "تا ۲ ساعت" if is_manual_dns else "تا ۴ ساعت"
                   notify_scan_started(
                       dns_label,
-                      max_seconds,
-                      f"**📦 تعداد رنج‌ها:** `{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
+                      window_label,
+                      f"`{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
                   )
 
                   random.shuffle(target_ranges)
@@ -552,7 +541,7 @@ jobs:
                   print("🚀 شروع اسکن هوشمند DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
                   print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج")
                   print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']}) | ضدجعل NXDOMAIN")
-                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه (۵ دقیقه قبل از پایان مهلت) | قانون ۲۰ ثانیه فعال")
+                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | قانون ۲۰ ثانیه فعال")
                   print("═" * 70)
 
                   out_dir = "پوشه دی ان اس"
@@ -677,7 +666,7 @@ jobs:
                   port = 443
                   path = "/"
                   timeout = 4.5
-                  max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
+                  max_seconds = 118 * 60  # تا ۲ ساعت فرصت
                   out_dir = "پوشه آی پی تمیز سی دی ان"
                   os.makedirs(out_dir, exist_ok=True)
 
@@ -697,7 +686,7 @@ jobs:
                       if any(ch.isspace() for ch in raw_line):
                           abort_with_error(
                               f"خط دارای فاصله غیرمجاز است: `{raw_line}`\n"
-                              "در دستور `اسکن-CDN` نباید هیچ فاصله‌ای (قبل، بعد یا بین کلید و مقدار) وجود داشته باشد.\n"
+                              "در دستور `اسکن-CDN` نباید هیچ فاصله‌ای وجود داشته باشد.\n"
                               "فرمت صحیح:\n"
                               "```text\nاسکن-CDN\nدامنه:chatgpt.com\nپورت:443\nمسیر:/\n185.143.232.0/22\n```",
                               "CDN",
@@ -741,7 +730,7 @@ jobs:
                       else:
                           abort_with_error(
                               f"فرمت خط نامعتبر است: `{raw_line}`\n"
-                              "مطمئن شوید کلیدها با `:` و بدون فاصله نوشته شده باشند (مثل `دامنه:chatgpt.com`) یا رنج IPv4 معتبر باشد.",
+                              "کلیدها را با `:` و بدون فاصله بنویسید (مثل `دامنه:chatgpt.com`) یا رنج IPv4 معتبر وارد کنید.",
                               "CDN",
                           )
 
@@ -755,9 +744,9 @@ jobs:
                   random.shuffle(all_ips)
 
                   notify_scan_started(
-                      "CDN واقعی (SNI - ۲ ساعته)",
-                      max_seconds,
-                      f"**🎯 دامنه/پورت/مسیر:** `{sni}:{port}{path}` | **📦 تعداد آی‌پی:** `{len(all_ips):,}`"
+                      "CDN واقعی (تایید SNI)",
+                      "تا ۲ ساعت",
+                      f"`{sni}:{port}{path}` ({len(all_ips):,} آی‌پی)"
                   )
 
                   baseline = build_cdn_baseline(sni, port, path)
@@ -876,22 +865,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ "$SCAN_STATUS" = "SUCCESS" ]; then
-            REPLY_MD="### 🎯 گزارش پایانی عملیات اسکنر هوشمند
-          ═════════════════════════════════════
-          * **نوع عملیات:** $SCAN_MODE
-          * **🌍 آی‌پی سرور اسکنر اکشنز:** \`$RUNNER_IP\`
-          * **🌐 تعداد کل آی‌پی‌های بررسی‌شده:** $TOTAL_TESTED
-          * **💎 تعداد کشف‌شده‌های سالم:** **$TOTAL_FOUND**
-          * **⏱️ مدت زمان اجرای اسکن:** $ELAPSED_MIN دقیقه
-          * **📁 مسیر فایل خروجی در مخزن:** [\`$OUT_FILE\`]($FILE_URL)
-          * **🔗 لینک مستقیم دانلود و مشاهده فایل:** [👉 برای باز شدن فایل نتایج اینجا کلیک کنید 👈]($FILE_URL)
-          ═════════════════════════════════════
-          ✅ تمامی نتایج در مخزن کامیت و ذخیره شدند."
+            REPLY_MD="### ✅ اسکن با موفقیت پایان یافت
+
+          | شاخص | نتیجه |
+          | :--- | :--- |
+          | **عملیات** | $SCAN_MODE |
+          | **آی‌پی سرور** | \`$RUNNER_IP\` |
+          | **تعداد بررسی‌شده** | $TOTAL_TESTED |
+          | **تعداد سالم / کشف‌شده** | **$TOTAL_FOUND** |
+          | **مدت زمان اجرا** | $ELAPSED_MIN دقیقه |
+
+          ### 🔗 لینک فایل نتایج
+          👉 **[مشاهده و دانلود فایل نتایج ($TOTAL_FOUND مورد)]($FILE_URL)**"
           elif [ "$SCAN_STATUS" = "ERROR" ]; then
-            REPLY_MD="### ❌ خطا در اجرای دستور اسکنر ($SCAN_MODE)
-          ═════════════════════════════════════
-          $ERROR_MSG
-          ═════════════════════════════════════"
+            REPLY_MD="### ❌ خطا در اجرای دستور ($SCAN_MODE)
+
+          $ERROR_MSG"
           else
             REPLY_MD="❌ عملیات به دلیل خطای پیش‌بینی‌نشده متوقف شد."
           fi

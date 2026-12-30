@@ -173,176 +173,44 @@ jobs:
           def is_valid_range(r: str) -> bool:
               return get_range_size(r) > 0
 
-          # =================== DNS Wire Helpers (WhiteDNS & CottenDNS) ===================
-          def build_dns_query(domain: str, qtype: int = 1, use_edns: bool = True):
+          # =================== DNS TCP/53 Core (Exact Open TCP/53 Check) ===================
+          def build_dns_query(domain="example.com"):
               txid = random.randint(0, 65535)
-              arcount = 1 if use_edns else 0
-              header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, arcount)
-              qname = b"".join(bytes([len(l)]) + l.encode("ascii") for l in domain.strip(".").split(".") if l) + b"\x00"
-              question = qname + struct.pack("!HH", qtype, 1)
-              if use_edns:
-                  opt = b"\x00" + struct.pack("!HHIH", 41, 1232, 0, 0)
-                  return txid, header + question + opt
-              return txid, header + question
+              header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0)
+              qname = b"".join(bytes([len(l)]) + l.encode() for l in domain.split(".")) + b"\x00"
+              return header + qname + struct.pack("!HH", 1, 1)
 
-          def skip_dns_name(buf: bytes, offset: int) -> int:
-              n = len(buf)
-              steps = 0
-              while offset < n and steps < 128:
-                  steps += 1
-                  length = buf[offset]
-                  if length == 0:
-                      return offset + 1
-                  if (length & 0xC0) == 0xC0:
-                      return offset + 2
-                  offset += 1 + length
-              return n
-
-          def parse_dns_response(resp: bytes, expected_txid: int):
-              if len(resp) < 12:
-                  return None
-              txid, flags, qdcount, ancount, nscount, arcount = struct.unpack("!HHHHHH", resp[:12])
-              if txid != expected_txid:
-                  return None
-              qr = (flags >> 15) & 1
-              tc = (flags >> 9) & 1
-              ra = (flags >> 7) & 1
-              rcode = flags & 0x0F
-              if qr != 1:
-                  return None
-
-              offset = 12
-              for _ in range(qdcount):
-                  offset = skip_dns_name(resp, offset)
-                  offset += 4
-                  if offset > len(resp):
-                      return None
-
-              a_records = []
-              txt_records = []
-              for _ in range(ancount):
-                  offset = skip_dns_name(resp, offset)
-                  if offset + 10 > len(resp):
-                      break
-                  rtype, rclass, ttl, rdlength = struct.unpack("!HHIH", resp[offset:offset + 10])
-                  offset += 10
-                  if offset + rdlength > len(resp):
-                      break
-                  rdata = resp[offset:offset + rdlength]
-                  offset += rdlength
-                  if rtype == 1 and rdlength == 4:
-                      a_records.append(socket.inet_ntoa(rdata))
-                  elif rtype == 16 and rdlength >= 1:
-                      txt_records.append(rdata)
-
-              return {
-                  "ra": ra,
-                  "tc": tc,
-                  "rcode": rcode,
-                  "ancount": ancount,
-                  "a_records": a_records,
-                  "txt_records": txt_records,
-              }
-
-          def send_tcp_dns_query(sock, domain: str, qtype: int):
-              txid, q = build_dns_query(domain, qtype=qtype, use_edns=True)
-              sock.sendall(struct.pack("!H", len(q)) + q)
-              hdr = b""
-              while len(hdr) < 2:
-                  c = sock.recv(2 - len(hdr))
-                  if not c:
-                      return None, True
-                  hdr += c
-              resp_len = struct.unpack("!H", hdr)[0]
-              if resp_len < 12 or resp_len > 8192:
-                  return None, False
-              resp = b""
-              while len(resp) < resp_len:
-                  c = sock.recv(resp_len - len(resp))
-                  if not c:
-                      return None, False
-                  resp += c
-              return parse_dns_response(resp, txid), False
-
-          def open_tcp_dns(ip: str, connect_timeout: float = 2.0, io_timeout: float = 3.5):
-              sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-              sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-              sock.settimeout(connect_timeout)
-              sock.connect((ip, 53))
-              sock.settimeout(io_timeout)
-              return sock
-
-          def init_dns_truth():
-              truth = {
-                  "a_domain": "one.one.one.one",
-                  "a_expected": {"1.1.1.1", "1.0.0.1"},
-                  "txt_domain": "wikipedia.org",
-              }
-              for ref_ip in ("1.1.1.1", "8.8.8.8"):
-                  s = None
-                  try:
-                      s = open_tcp_dns(ref_ip, 3.0, 3.5)
-                      res, _ = send_tcp_dns_query(s, truth["a_domain"], 1)
-                      if res and res["rcode"] == 0 and res["a_records"]:
-                          truth["a_expected"] = set(res["a_records"])
-                          break
-                  except Exception:
-                      pass
-                  finally:
-                      if s:
-                          try: s.close()
-                          except Exception: pass
-
-              for cand in ("wikipedia.org", "iana.org", "cloudflare.com", "example.com"):
-                  s = None
-                  try:
-                      s = open_tcp_dns("1.1.1.1", 3.0, 3.5)
-                      res, _ = send_tcp_dns_query(s, cand, 16)
-                      if res and res["rcode"] == 0 and res["txt_records"]:
-                          truth["txt_domain"] = cand
-                          break
-                  except Exception:
-                      pass
-                  finally:
-                      if s:
-                          try: s.close()
-                          except Exception: pass
-
-              return truth
-
-          def scan_dns_tunnel_core(ip: str, truth: dict) -> bool:
+          def scan_dns_core(ip: str) -> bool:
               sock = None
               try:
-                  sock = open_tcp_dns(ip, connect_timeout=2.0, io_timeout=3.5)
-
-                  # 1) تست بازگشتی + EDNS0 + صحت رکورد A
-                  res_a, _ = send_tcp_dns_query(sock, truth["a_domain"], 1)
-                  if not res_a:
+                  sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                  sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                  sock.settimeout(2.0)
+                  sock.connect((ip, 53))
+                  q = build_dns_query()
+                  sock.settimeout(2.5)
+                  sock.sendall(struct.pack("!H", len(q)) + q)
+                  hdr = b""
+                  while len(hdr) < 2:
+                      c = sock.recv(2 - len(hdr))
+                      if not c:
+                          break
+                      hdr += c
+                  if len(hdr) < 2:
                       return False
-                  if res_a["ra"] != 1 or res_a["tc"] != 0 or res_a["rcode"] != 0:
+                  resp_len = struct.unpack("!H", hdr)[0]
+                  if resp_len < 12 or resp_len > 4096:
                       return False
-                  if not (set(res_a["a_records"]) & truth["a_expected"]):
+                  resp = b""
+                  while len(resp) < resp_len:
+                      c = sock.recv(resp_len - len(resp))
+                      if not c:
+                          break
+                      resp += c
+                  if len(resp) < 12:
                       return False
-
-                  # 2) تست عبور رکورد TXT + EDNS0 (ضروری برای WhiteDNS و CottenDNS)
-                  res_txt = None
-                  try:
-                      res_txt, eof = send_tcp_dns_query(sock, truth["txt_domain"], 16)
-                  except Exception:
-                      eof = True
-
-                  if eof or not res_txt:
-                      try: sock.close()
-                      except Exception: pass
-                      sock = open_tcp_dns(ip, connect_timeout=2.0, io_timeout=3.5)
-                      res_txt, _ = send_tcp_dns_query(sock, truth["txt_domain"], 16)
-
-                  if not res_txt:
-                      return False
-                  if res_txt["ra"] != 1 or res_txt["rcode"] != 0 or not res_txt["txt_records"]:
-                      return False
-
-                  return True
+                  flags = (resp[2] << 8) | resp[3]
+                  return (flags >> 15) & 1 == 1
               except Exception:
                   return False
               finally:
@@ -539,12 +407,10 @@ jobs:
                   )
 
                   random.shuffle(target_ranges)
-                  truth = init_dns_truth()
 
-                  print("🚀 شروع اسکن پرقدرت DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
+                  print("🚀 شروع اسکن پرقدرت DNS TCP/53 (حالت حداکثر خروجی پورت باز TCP/53)")
                   print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج | استخر موازی: 500")
-                  print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']})")
-                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | رنج‌های <= 4096 آی‌پی: اسکن ۱۰۰٪ کامل | رنج‌های بزرگتر: ۴۵ ثانیه")
+                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | رنج‌های <= 4096 آی‌پی: اسکن ۱۰۰٪ کامل | رنج‌های بزرگتر: ۶۰ ثانیه بدون پاسخ")
                   print("═" * 70)
 
                   out_dir = "پوشه دی ان اس"
@@ -578,13 +444,13 @@ jobs:
                           while len(in_flight) < max_pending_per_range:
                               if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
                                   break
-                              if r_size > 4096 and (time.time() - last_found_ts > 45.0):
+                              if r_size > 4096 and (time.time() - last_found_ts > 60.0):
                                   break
                               try:
                                   ip = next(ip_gen)
                               except StopIteration:
                                   break
-                              fut = ip_executor.submit(scan_dns_tunnel_core, ip, truth)
+                              fut = ip_executor.submit(scan_dns_core, ip)
                               in_flight[fut] = ip
 
                       fill_queue()
@@ -594,7 +460,7 @@ jobs:
                                   f.cancel()
                               break
 
-                          if r_size > 4096 and (time.time() - last_found_ts > 45.0):
+                          if r_size > 4096 and (time.time() - last_found_ts > 60.0):
                               skipped_large = True
                               for f in in_flight:
                                   f.cancel()
@@ -620,7 +486,7 @@ jobs:
                                           range_found += 1
                                           last_found_ts = time.time()
                                           with print_lock:
-                                              print(f"   💎 کشف رزالور TCP/53 ({r}): {ip}")
+                                              print(f"   💎 کشف شد ({r}): {ip}")
                               except Exception:
                                   pass
 
@@ -629,7 +495,7 @@ jobs:
                       with print_lock:
                           total_now = len(found_set)
                           if skipped_large:
-                              print(f"   ⏱️ رنج بزرگ {r} پس از ۴۵ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                              print(f"   ⏱️ رنج بزرگ {r} پس از ۶۰ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           elif range_found > 0:
                               print(f"   ✅ پایان رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           else:
@@ -652,14 +518,14 @@ jobs:
                               range_futures = list(not_done)
 
                   p_date, p_file_time, p_disp_time = get_date_time()
-                  out_file = f"{out_dir}/[{len(found_list)}_ریزالور_تونل_TCP53]__{p_date}__ساعت_{p_file_time}.txt"
+                  out_file = f"{out_dir}/[{len(found_list)}_ریزالور_TCP53]__{p_date}__ساعت_{p_file_time}.txt"
                   with open(out_file, "w", encoding="utf-8") as f:
                       f.write(
-                          f"🔍 نتایج اسکن رزالورهای قابل تونل‌سازی DNS TCP/53 (WhiteDNS / CottenDNS)\n"
+                          f"🔍 نتایج اسکن DNS TCP/53\n"
                           f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
                           f"کل آی‌پی تست‌شده: {stats['tested']:,}\n"
-                          f"کل ریزالورهای سالم: {len(found_list):,}\n"
-                          + "═" * 45 + "\n\n"
+                          f"کل ریزالورها: {len(found_list):,}\n"
+                          + "═" * 40 + "\n\n"
                       )
                       for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
                           f.write(f"{ip}\n")

@@ -37,13 +37,15 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: "1"
         run: |
           ulimit -n 65535 || true
           mkdir -p "پوشه دی ان اس" "پوشه آی پی تمیز سی دی ان"
 
           python3 - << 'PYENGINE'
-          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, string
+          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, string, subprocess
           from datetime import datetime, timezone, timedelta
           import concurrent.futures
 
@@ -95,11 +97,49 @@ jobs:
                   jd = 1 + ((days - 186) % 30)
               return jy, jm, jd
 
+          def format_jalali_dt(dt):
+              jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
+              return f"{jy:04d}-{jm:02d}-{jd:02d}", f"{jy:04d}/{jm:02d}/{jd:02d}", dt.strftime("%H-%M-%S"), dt.strftime("%H:%M:%S")
+
           def get_date_time():
               tehran_tz = timezone(timedelta(hours=3, minutes=30))
               now = datetime.now(tehran_tz)
-              jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
-              return f"{jy:04d}-{jm:02d}-{jd:02d}", now.strftime("%H-%M-%S"), now.strftime("%H:%M:%S")
+              j_dash, _, f_time, disp_time = format_jalali_dt(now)
+              return j_dash, f_time, disp_time
+
+          def notify_scan_started(mode_label: str, max_seconds: int, details_line: str):
+              issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
+              if not issue_num:
+                  return
+              tehran_tz = timezone(timedelta(hours=3, minutes=30))
+              now_dt = datetime.now(tehran_tz)
+              end_dt = now_dt + timedelta(seconds=max_seconds)
+              _, start_jdate, _, start_time = format_jalali_dt(now_dt)
+              _, end_jdate, _, end_time = format_jalali_dt(end_dt)
+              runner_ip = os.environ.get("RUNNER_IP", "نامشخص")
+              max_min = max_seconds // 60
+
+              msg = (
+                  f"### 🚀 رفیق، اکشنز اسکنر فعال شد!\n"
+                  f"═════════════════════════════════════\n"
+                  f"* **نوع عملیات:** {mode_label}\n"
+                  f"* **🌍 آی‌پی سرور اسکنر:** `{runner_ip}`\n"
+                  f"* {details_line}\n"
+                  f"* **🟢 زمان شروع (تهران):** `{start_jdate}` ساعت `{start_time}`\n"
+                  f"* **🏁 زمان پایان (حداکثر {max_min} دقیقه):** تاریخ شمسی **`{end_jdate}`** ساعت **`{end_time}`**\n"
+                  f"═════════════════════════════════════\n"
+                  f"⏳ رفیق اسکن در تاریخ شمسی **{end_jdate}** ساعت **{end_time}** (و اگر رنج‌ها زودتر تمام شوند، سریع‌تر) به پایان می‌رسه و **لینک فایل نتیجه** رو همین‌جا برات می‌فرستم."
+              )
+              try:
+                  subprocess.run(
+                      ["gh", "issue", "comment", issue_num, "--body", msg],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  print(f"💬 پیام شروع اسکن در Issue #{issue_num} ارسال شد.")
+              except Exception as e:
+                  print(f"⚠️ خطا در ارسال پیام شروع ({e})؛ ادامه عملیات...")
 
           def get_range_size(r: str) -> int:
               try:
@@ -146,7 +186,6 @@ jobs:
               qname = b"".join(bytes([len(l)]) + l.encode("ascii") for l in domain.strip(".").split(".") if l) + b"\x00"
               question = qname + struct.pack("!HH", qtype, 1)
               if use_edns:
-                  # EDNS0 OPT RR: root(0x00), type=41, UDP payload=1232, ext_rcode/ver/flags=0, rdlen=0
                   opt = b"\x00" + struct.pack("!HHIH", 41, 1232, 0, 0)
                   return txid, header + question + opt
               return txid, header + question
@@ -217,7 +256,7 @@ jobs:
               while len(hdr) < 2:
                   c = sock.recv(2 - len(hdr))
                   if not c:
-                      return None, True  # EOF
+                      return None, True
                   hdr += c
               resp_len = struct.unpack("!H", hdr)[0]
               if resp_len < 12 or resp_len > 8192:
@@ -244,7 +283,6 @@ jobs:
                   "txt_domain": "example.com",
                   "nx_base": "google.com",
               }
-              # Verify A truth
               for ref_ip in ("1.1.1.1", "8.8.8.8"):
                   s = None
                   try:
@@ -260,7 +298,6 @@ jobs:
                           try: s.close()
                           except Exception: pass
 
-              # Pick a clean, compact TXT probe domain (avoids oversized TXT responses)
               for cand in ("example.com", "iana.org", "cloudflare.com"):
                   s = None
                   try:
@@ -283,7 +320,6 @@ jobs:
               try:
                   sock = open_tcp_dns(ip, 2.0)
 
-                  # 1) A-record integrity + Recursion (RA=1) + EDNS0
                   res_a, _ = send_tcp_dns_query(sock, truth["a_domain"], 1)
                   if not res_a:
                       return False
@@ -292,7 +328,6 @@ jobs:
                   if not (set(res_a["a_records"]) & truth["a_expected"]):
                       return False
 
-                  # 2) TXT record passthrough + EDNS0 (essential for CottenDNS / WhiteDNS / DNSTT)
                   res_txt, eof = send_tcp_dns_query(sock, truth["txt_domain"], 16)
                   if eof:
                       sock.close()
@@ -303,7 +338,6 @@ jobs:
                   if res_txt["ra"] != 1 or res_txt["rcode"] != 0 or not res_txt["txt_records"]:
                       return False
 
-                  # 3) Long QNAME label + NXDOMAIN anti-hijack check
                   rand_lbl1 = "".join(random.choices(string.ascii_lowercase + string.digits, k=38))
                   rand_lbl2 = "".join(random.choices(string.ascii_lowercase + string.digits, k=18))
                   nx_domain = f"{rand_lbl1}.{rand_lbl2}.{truth['nx_base']}"
@@ -443,7 +477,6 @@ jobs:
               body = parsed["body_lower"]
               headers = parsed["headers"]
 
-              # Reject direct-IP / misdirected / gateway / origin-unreachable CDN errors
               if st in (400, 421) or st >= 500:
                   return False, st, latency_ms
               bad_markers = (
@@ -459,7 +492,6 @@ jobs:
               if st not in baseline["allowed_statuses"]:
                   return False, st, latency_ms
 
-              # If baseline had cf-ray (Cloudflare) and candidate returned 403 challenge, require cf-ray too
               if st in (401, 403) and baseline["has_cf_ray"] and "cf-ray" not in headers:
                   return False, st, latency_ms
 
@@ -470,7 +502,6 @@ jobs:
           has_dns_cmd = "اسکن-DNS" in comment_body
 
           if not has_cdn_cmd and not has_dns_cmd:
-              # Allow bare ranges if user posted IP ranges without header, otherwise ignore casual comments
               raw_lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
               has_any_range = any(is_valid_range(l) for l in raw_lines)
               if not has_any_range:
@@ -490,7 +521,8 @@ jobs:
 
               lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
               custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
-              if custom_ranges:
+              is_manual_dns = bool(custom_ranges)
+              if is_manual_dns:
                   target_ranges = custom_ranges
                   max_seconds = 115 * 60  # 1h55m (5 minutes before 2 hours)
 
@@ -505,6 +537,14 @@ jobs:
               target_ranges = list(dict.fromkeys(target_ranges))
               if not target_ranges:
                   abort_with_error("هیچ رنج IPv4 معتبری برای اسکن یافت نشد.", "DNS")
+
+              # ارسال ریپلای فوری شروع اسکن به کاربر
+              dns_label = "DNS دستی (۲ ساعته)" if is_manual_dns else "DNS رندوم کامل (۴ ساعته)"
+              notify_scan_started(
+                  dns_label,
+                  max_seconds,
+                  f"**📦 تعداد رنج‌ها:** `{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
+              )
 
               random.shuffle(target_ranges)
               truth = init_dns_truth()
@@ -655,7 +695,6 @@ jobs:
                   if not raw_line.strip():
                       continue
 
-                  # Strict rule: NO spaces or tabs allowed on any non-empty line in CDN command
                   if any(ch.isspace() for ch in raw_line):
                       abort_with_error(
                           f"خط دارای فاصله غیرمجاز است: `{raw_line}`\n"
@@ -715,6 +754,13 @@ jobs:
                   all_ips.extend(iter_range_ips(r))
               all_ips = list(dict.fromkeys(all_ips))
               random.shuffle(all_ips)
+
+              # ارسال ریپلای فوری شروع اسکن به کاربر
+              notify_scan_started(
+                  "CDN واقعی (SNI - ۲ ساعته)",
+                  max_seconds,
+                  f"**🎯 دامنه/پورت/مسیر:** `{sni}:{port}{path}` | **📦 تعداد آی‌پی:** `{len(all_ips):,}`"
+              )
 
               baseline = build_cdn_baseline(sni, port, path)
 

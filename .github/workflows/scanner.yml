@@ -45,7 +45,7 @@ jobs:
           mkdir -p "پوشه دی ان اس" "پوشه آی پی تمیز سی دی ان"
 
           python3 - << 'PYENGINE'
-          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, string, subprocess
+          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, subprocess
           from datetime import datetime, timezone, timedelta
           import concurrent.futures
 
@@ -144,7 +144,7 @@ jobs:
               except Exception:
                   return 0
 
-          def iter_range_ips(r: str):
+          def iter_range_ips(r: str, shuffle_large: bool = False):
               try:
                   clean_r = clean_digits(r.strip())
                   if "-" in clean_r and "/" not in clean_r:
@@ -157,9 +157,16 @@ jobs:
                       net = ipaddress.ip_network(clean_r, strict=False)
                       if net.version != 4:
                           return
-                      it = net.hosts() if net.num_addresses > 2 else net
-                      for ip in it:
-                          yield str(ip)
+                      if shuffle_large and 16 <= net.prefixlen < 24 and net.num_addresses > 4096:
+                          subs = list(net.subnets(new_prefix=24))
+                          random.shuffle(subs)
+                          for sub in subs:
+                              for ip in sub.hosts():
+                                  yield str(ip)
+                      else:
+                          it = net.hosts() if net.num_addresses > 2 else net
+                          for ip in it:
+                              yield str(ip)
               except Exception:
                   return
 
@@ -257,24 +264,24 @@ jobs:
                   resp += c
               return parse_dns_response(resp, txid), False
 
-          def open_tcp_dns(ip: str, timeout: float = 2.0):
+          def open_tcp_dns(ip: str, connect_timeout: float = 2.0, io_timeout: float = 3.5):
               sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
               sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-              sock.settimeout(timeout)
+              sock.settimeout(connect_timeout)
               sock.connect((ip, 53))
+              sock.settimeout(io_timeout)
               return sock
 
           def init_dns_truth():
               truth = {
                   "a_domain": "one.one.one.one",
                   "a_expected": {"1.1.1.1", "1.0.0.1"},
-                  "txt_domain": "example.com",
-                  "nx_base": "google.com",
+                  "txt_domain": "wikipedia.org",
               }
               for ref_ip in ("1.1.1.1", "8.8.8.8"):
                   s = None
                   try:
-                      s = open_tcp_dns(ref_ip, 3.0)
+                      s = open_tcp_dns(ref_ip, 3.0, 3.5)
                       res, _ = send_tcp_dns_query(s, truth["a_domain"], 1)
                       if res and res["rcode"] == 0 and res["a_records"]:
                           truth["a_expected"] = set(res["a_records"])
@@ -286,10 +293,10 @@ jobs:
                           try: s.close()
                           except Exception: pass
 
-              for cand in ("example.com", "iana.org", "cloudflare.com"):
+              for cand in ("wikipedia.org", "iana.org", "cloudflare.com", "example.com"):
                   s = None
                   try:
-                      s = open_tcp_dns("1.1.1.1", 3.0)
+                      s = open_tcp_dns("1.1.1.1", 3.0, 3.5)
                       res, _ = send_tcp_dns_query(s, cand, 16)
                       if res and res["rcode"] == 0 and res["txt_records"]:
                           truth["txt_domain"] = cand
@@ -306,8 +313,9 @@ jobs:
           def scan_dns_tunnel_core(ip: str, truth: dict) -> bool:
               sock = None
               try:
-                  sock = open_tcp_dns(ip, 2.0)
+                  sock = open_tcp_dns(ip, connect_timeout=2.0, io_timeout=3.5)
 
+                  # 1) تست بازگشتی + EDNS0 + صحت رکورد A
                   res_a, _ = send_tcp_dns_query(sock, truth["a_domain"], 1)
                   if not res_a:
                       return False
@@ -316,27 +324,22 @@ jobs:
                   if not (set(res_a["a_records"]) & truth["a_expected"]):
                       return False
 
-                  res_txt, eof = send_tcp_dns_query(sock, truth["txt_domain"], 16)
-                  if eof:
-                      sock.close()
-                      sock = open_tcp_dns(ip, 2.0)
+                  # 2) تست عبور رکورد TXT + EDNS0 (ضروری برای WhiteDNS و CottenDNS)
+                  res_txt = None
+                  try:
+                      res_txt, eof = send_tcp_dns_query(sock, truth["txt_domain"], 16)
+                  except Exception:
+                      eof = True
+
+                  if eof or not res_txt:
+                      try: sock.close()
+                      except Exception: pass
+                      sock = open_tcp_dns(ip, connect_timeout=2.0, io_timeout=3.5)
                       res_txt, _ = send_tcp_dns_query(sock, truth["txt_domain"], 16)
+
                   if not res_txt:
                       return False
                   if res_txt["ra"] != 1 or res_txt["rcode"] != 0 or not res_txt["txt_records"]:
-                      return False
-
-                  rand_lbl1 = "".join(random.choices(string.ascii_lowercase + string.digits, k=38))
-                  rand_lbl2 = "".join(random.choices(string.ascii_lowercase + string.digits, k=18))
-                  nx_domain = f"{rand_lbl1}.{rand_lbl2}.{truth['nx_base']}"
-                  res_nx, eof = send_tcp_dns_query(sock, nx_domain, 1)
-                  if eof:
-                      sock.close()
-                      sock = open_tcp_dns(ip, 2.0)
-                      res_nx, _ = send_tcp_dns_query(sock, nx_domain, 1)
-                  if not res_nx:
-                      return False
-                  if res_nx["ra"] != 1 or res_nx["rcode"] != 3 or res_nx["ancount"] != 0:
                       return False
 
                   return True
@@ -506,14 +509,14 @@ jobs:
 
               if mode == "DNS":
                   target_ranges = []
-                  max_seconds = 235 * 60  # تا ۴ ساعت (۵ دقیقه حاشیه امن)
+                  max_seconds = 235 * 60  # تا ۴ ساعت
 
                   lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
                   custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
                   is_manual_dns = bool(custom_ranges)
                   if is_manual_dns:
                       target_ranges = custom_ranges
-                      max_seconds = 118 * 60  # تا ۲ ساعت فرصت
+                      max_seconds = 118 * 60  # تا ۲ ساعت
 
                   if not target_ranges:
                       f_name = "1234.txt" if os.path.exists("1234.txt") else "1234"
@@ -538,10 +541,10 @@ jobs:
                   random.shuffle(target_ranges)
                   truth = init_dns_truth()
 
-                  print("🚀 شروع اسکن هوشمند DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
-                  print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج")
-                  print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']}) | ضدجعل NXDOMAIN")
-                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | قانون ۲۰ ثانیه فعال")
+                  print("🚀 شروع اسکن پرقدرت DNS TCP/53 (سازگار با WhiteDNS و CottenDNS)")
+                  print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج | استخر موازی: 500")
+                  print(f"🧪 فیلترها: RA=1 | EDNS0 | سلامت A ({truth['a_domain']}) | عبور TXT ({truth['txt_domain']})")
+                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | رنج‌های <= 4096 آی‌پی: اسکن ۱۰۰٪ کامل | رنج‌های بزرگتر: ۴۵ ثانیه")
                   print("═" * 70)
 
                   out_dir = "پوشه دی ان اس"
@@ -562,20 +565,20 @@ jobs:
                           return
 
                       with print_lock:
-                          print(f"🔍 [{r_idx:,}/{total_ranges:,}] شروع اسکن همزمان رنج: {r:<20} ({r_size:,} آی‌پی)")
+                          print(f"🔍 [{r_idx:,}/{total_ranges:,}] شروع اسکن رنج: {r:<20} ({r_size:,} آی‌پی)")
 
                       range_found = 0
                       last_found_ts = time.time()
-                      ip_gen = iter_range_ips(r)
+                      ip_gen = iter_range_ips(r, shuffle_large=True)
                       in_flight = {}
-                      max_pending_per_range = 16
-                      skipped_20s = False
+                      max_pending_per_range = 32
+                      skipped_large = False
 
                       def fill_queue():
                           while len(in_flight) < max_pending_per_range:
                               if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
                                   break
-                              if r_size > 512 and (time.time() - last_found_ts > 20.0):
+                              if r_size > 4096 and (time.time() - last_found_ts > 45.0):
                                   break
                               try:
                                   ip = next(ip_gen)
@@ -591,8 +594,8 @@ jobs:
                                   f.cancel()
                               break
 
-                          if r_size > 512 and (time.time() - last_found_ts > 20.0):
-                              skipped_20s = True
+                          if r_size > 4096 and (time.time() - last_found_ts > 45.0):
+                              skipped_large = True
                               for f in in_flight:
                                   f.cancel()
                               break
@@ -617,7 +620,7 @@ jobs:
                                           range_found += 1
                                           last_found_ts = time.time()
                                           with print_lock:
-                                              print(f"   💎 کشف رزالور تونل‌پذیر ({r}): {ip}")
+                                              print(f"   💎 کشف رزالور TCP/53 ({r}): {ip}")
                               except Exception:
                                   pass
 
@@ -625,14 +628,14 @@ jobs:
 
                       with print_lock:
                           total_now = len(found_set)
-                          if skipped_20s:
-                              print(f"   ⏱️ رنج {r} پس از ۲۰ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                          if skipped_large:
+                              print(f"   ⏱️ رنج بزرگ {r} پس از ۴۵ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           elif range_found > 0:
                               print(f"   ✅ پایان رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           else:
                               print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل: {total_now:,}")
 
-                  with concurrent.futures.ThreadPoolExecutor(max_workers=320) as ip_executor:
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=500) as ip_executor:
                       with concurrent.futures.ThreadPoolExecutor(max_workers=20) as range_executor:
                           range_futures = []
                           for r_idx, r in enumerate(target_ranges, 1):
@@ -666,7 +669,7 @@ jobs:
                   port = 443
                   path = "/"
                   timeout = 4.5
-                  max_seconds = 118 * 60  # تا ۲ ساعت فرصت
+                  max_seconds = 118 * 60
                   out_dir = "پوشه آی پی تمیز سی دی ان"
                   os.makedirs(out_dir, exist_ok=True)
 

@@ -41,11 +41,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: "1"
         run: |
-          ulimit -n 65535 || true
+          ulimit -n 1048576 2>/dev/null || ulimit -n 65535 2>/dev/null || true
           mkdir -p "پوشه دی ان اس" "پوشه آی پی تمیز سی دی ان"
 
           python3 - << 'PYENGINE'
-          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, subprocess
+          import socket, ssl, struct, random, os, sys, ipaddress, time, urllib.parse, threading, subprocess, shutil, resource
           from datetime import datetime, timezone, timedelta
           import concurrent.futures
 
@@ -103,6 +103,84 @@ jobs:
               jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
               return f"{jy:04d}-{jm:02d}-{jd:02d}", now.strftime("%H-%M-%S"), now.strftime("%H:%M:%S")
 
+          # =================== System Resource Monitor ===================
+          def read_proc_stat():
+              try:
+                  with open("/proc/stat", "r", encoding="utf-8") as f:
+                      parts = f.readline().split()
+                  vals = [int(x) for x in parts[1:]]
+                  idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+                  total = sum(vals)
+                  return total, idle
+              except Exception:
+                  return 0, 0
+
+          def read_mem_info():
+              try:
+                  info = {}
+                  with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                      for line in f:
+                          k, v = line.split(":", 1)
+                          info[k.strip()] = int(v.strip().split()[0])
+                  total_kb = info.get("MemTotal", 0)
+                  avail_kb = info.get("MemAvailable", info.get("MemFree", 0))
+                  used_kb = max(0, total_kb - avail_kb)
+                  return used_kb / (1024 * 1024), total_kb / (1024 * 1024)
+              except Exception:
+                  return 0.0, 0.0
+
+          class ResourceTracker:
+              def __init__(self):
+                  self.cpu_cores = os.cpu_count() or 1
+                  self.cpu_samples = []
+                  self.ram_samples = []
+                  self.prev_total, self.prev_idle = read_proc_stat()
+                  self._stop = threading.Event()
+                  self._thread = threading.Thread(target=self._loop, daemon=True)
+
+              def start(self):
+                  self._thread.start()
+
+              def _loop(self):
+                  while not self._stop.is_set():
+                      self._stop.wait(5.0)
+                      t2, i2 = read_proc_stat()
+                      dt = t2 - self.prev_total
+                      di = i2 - self.prev_idle
+                      self.prev_total, self.prev_idle = t2, i2
+                      if dt > 0:
+                          pct = max(0.0, min(100.0, 100.0 * (1.0 - (di / dt))))
+                          self.cpu_samples.append(pct)
+                      used_gb, _ = read_mem_info()
+                      if used_gb > 0:
+                          self.ram_samples.append(used_gb)
+
+              def stop_and_summary(self, out_file_path: str):
+                  self._stop.set()
+                  self._thread.join(timeout=2.0)
+
+                  avg_cpu = round(sum(self.cpu_samples) / len(self.cpu_samples), 1) if self.cpu_samples else 0.0
+                  peak_cpu = round(max(self.cpu_samples), 1) if self.cpu_samples else 0.0
+                  try:
+                      load1 = round(os.getloadavg()[0], 2)
+                  except Exception:
+                      load1 = 0.0
+                  cpu_report = f"{self.cpu_cores} هسته | میانگین فشار: {avg_cpu}% | اوج فشار: {peak_cpu}% (Load: {load1})"
+
+                  _, total_ram_gb = read_mem_info()
+                  peak_ram_gb = round(max(self.ram_samples), 2) if self.ram_samples else 0.0
+                  proc_peak_mb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+                  ram_report = f"اوج رم سیستم: {peak_ram_gb} / {round(total_ram_gb, 1)} GB (مصرف موتور: {proc_peak_mb} MB)"
+
+                  du = shutil.disk_usage(".")
+                  used_disk_gb = round(du.used / (1024 ** 3), 1)
+                  total_disk_gb = round(du.total / (1024 ** 3), 1)
+                  free_disk_gb = round(du.free / (1024 ** 3), 1)
+                  file_kb = round(os.path.getsize(out_file_path) / 1024, 1) if out_file_path and os.path.exists(out_file_path) else 0.0
+                  disk_report = f"مصرف‌شده: {used_disk_gb} / {total_disk_gb} GB (آزاد: {free_disk_gb} GB) | حجم فایل خروجی: {file_kb} KB"
+
+                  return cpu_report, ram_report, disk_report
+
           def notify_scan_started(mode_label: str, window_label: str, details_val: str):
               issue_num = os.environ.get("ISSUE_NUMBER", "").strip()
               if not issue_num:
@@ -116,7 +194,7 @@ jobs:
                   f"| **آی‌پی سرور** | `{runner_ip}` |\n"
                   f"| **محدوده هدف** | {details_val} |\n"
                   f"| **فرصت اسکن** | {window_label} |\n\n"
-                  f"⏳ هر تعداد رنج که در این فرصت بررسی شود ذخیره شده و بلافاصله پس از پایان، **لینک فایل نتیجه** همین‌جا ارسال می‌شود."
+                  f"⏳ اسکن با تمام توان منابع سرور در حال اجراست و پس از پایان، **لینک فایل نتیجه و گزارش مصرف منابع** همین‌جا ارسال می‌شود."
               )
               try:
                   subprocess.run(
@@ -144,7 +222,7 @@ jobs:
               except Exception:
                   return 0
 
-          def iter_range_ips(r: str, shuffle_large: bool = False):
+          def iter_range_ips(r: str):
               try:
                   clean_r = clean_digits(r.strip())
                   if "-" in clean_r and "/" not in clean_r:
@@ -157,23 +235,16 @@ jobs:
                       net = ipaddress.ip_network(clean_r, strict=False)
                       if net.version != 4:
                           return
-                      if shuffle_large and 16 <= net.prefixlen < 24 and net.num_addresses > 4096:
-                          subs = list(net.subnets(new_prefix=24))
-                          random.shuffle(subs)
-                          for sub in subs:
-                              for ip in sub.hosts():
-                                  yield str(ip)
-                      else:
-                          it = net.hosts() if net.num_addresses > 2 else net
-                          for ip in it:
-                              yield str(ip)
+                      it = net.hosts() if net.num_addresses > 2 else net
+                      for ip in it:
+                          yield str(ip)
               except Exception:
                   return
 
           def is_valid_range(r: str) -> bool:
               return get_range_size(r) > 0
 
-          # =================== DNS TCP/53 Core (Exact Open TCP/53 Check) ===================
+          # =================== DNS TCP/53 Core (No Strict Rules - Any DNS TCP/53) ===================
           def build_dns_query(domain="example.com"):
               txid = random.randint(0, 65535)
               header = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0)
@@ -185,7 +256,7 @@ jobs:
               try:
                   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                   sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                  sock.settimeout(2.0)
+                  sock.settimeout(2.2)
                   sock.connect((ip, 53))
                   q = build_dns_query()
                   sock.settimeout(2.5)
@@ -372,12 +443,16 @@ jobs:
               mode = "CDN" if has_cdn_cmd else "DNS"
               start_ts = time.time()
               found_list = []
-              stats = {"tested": 0}
+              stats = {"tested": 0, "highest_idx": 0, "last_range": ""}
               out_file = ""
+              range_progress_msg = ""
+
+              res_tracker = ResourceTracker()
+              res_tracker.start()
 
               if mode == "DNS":
                   target_ranges = []
-                  max_seconds = 235 * 60  # تا ۴ ساعت
+                  max_seconds = 235 * 60  # تا ۴ ساعت (۵ دقیقه حاشیه ذخیره)
 
                   lines = [l.strip() for l in comment_body.splitlines() if l.strip()]
                   custom_ranges = [clean_digits(l) for l in lines if is_valid_range(l)]
@@ -398,19 +473,18 @@ jobs:
                   if not target_ranges:
                       abort_with_error("هیچ رنج IPv4 معتبری برای اسکن یافت نشد.", "DNS")
 
-                  dns_label = "DNS دستی (TCP/53)" if is_manual_dns else "DNS رندوم کامل (TCP/53)"
+                  total_ranges = len(target_ranges)
+                  dns_label = "DNS دستی (TCP/53)" if is_manual_dns else "DNS کامل از 1234.txt (TCP/53)"
                   window_label = "تا ۲ ساعت" if is_manual_dns else "تا ۴ ساعت"
                   notify_scan_started(
                       dns_label,
                       window_label,
-                      f"`{len(target_ranges):,}` رنج (اسکن همزمان ۲۰ رنج)"
+                      f"`{total_ranges:,}` رنج به ترتیب از ابتدا تا انتها (۲۰ رنج همزمان)"
                   )
 
-                  random.shuffle(target_ranges)
-
-                  print("🚀 شروع اسکن پرقدرت DNS TCP/53 (حالت حداکثر خروجی پورت باز TCP/53)")
-                  print(f"📦 تعداد کل رنج‌ها: {len(target_ranges):,} | اسکن همزمان: 20 رنج | استخر موازی: 500")
-                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | رنج‌های <= 4096 آی‌پی: اسکن ۱۰۰٪ کامل | رنج‌های بزرگتر: ۶۰ ثانیه بدون پاسخ")
+                  print("🚀 شروع اسکن پرقدرت DNS TCP/53 (بدون فیلتر سخت‌گیرانه - حداکثر توان سرور)")
+                  print(f"📦 تعداد کل رنج‌ها: {total_ranges:,} (شروع ترتیبی از رنج ۱ تا {total_ranges:,}) | همزمان: 20 رنج | استخر موازی: 1000")
+                  print(f"⏱️ سقف زمان: {max_seconds // 60} دقیقه | رنج <= 5000 آی‌پی: کامل | رنج > 5000 آی‌پی: ۵۰۰۰ آی‌پی + ۱ دقیقه فرصت")
                   print("═" * 70)
 
                   out_dir = "پوشه دی ان اس"
@@ -420,7 +494,6 @@ jobs:
                   print_lock = threading.Lock()
                   found_set = set()
                   stop_event = threading.Event()
-                  total_ranges = len(target_ranges)
 
                   def scan_one_range(r_idx: int, r: str, ip_executor: concurrent.futures.ThreadPoolExecutor):
                       if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
@@ -430,21 +503,37 @@ jobs:
                       if r_size == 0:
                           return
 
+                      with state_lock:
+                          if r_idx > stats["highest_idx"]:
+                              stats["highest_idx"] = r_idx
+                              stats["last_range"] = r
+
                       with print_lock:
                           print(f"🔍 [{r_idx:,}/{total_ranges:,}] شروع اسکن رنج: {r:<20} ({r_size:,} آی‌پی)")
 
                       range_found = 0
+                      tested_in_range = 0
+                      five_k_ts = None
                       last_found_ts = time.time()
-                      ip_gen = iter_range_ips(r, shuffle_large=True)
+                      ip_gen = iter_range_ips(r)
                       in_flight = {}
-                      max_pending_per_range = 32
+                      max_pending_per_range = 50
                       skipped_large = False
+
+                      def check_large_grace() -> bool:
+                          if r_size > 5000 and tested_in_range >= 5000:
+                              nonlocal five_k_ts
+                              if five_k_ts is None:
+                                  five_k_ts = time.time()
+                              ref_ts = max(five_k_ts, last_found_ts)
+                              return (time.time() - ref_ts) > 60.0
+                          return False
 
                       def fill_queue():
                           while len(in_flight) < max_pending_per_range:
                               if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
                                   break
-                              if r_size > 4096 and (time.time() - last_found_ts > 60.0):
+                              if check_large_grace():
                                   break
                               try:
                                   ip = next(ip_gen)
@@ -460,7 +549,7 @@ jobs:
                                   f.cancel()
                               break
 
-                          if r_size > 4096 and (time.time() - last_found_ts > 60.0):
+                          if check_large_grace():
                               skipped_large = True
                               for f in in_flight:
                                   f.cancel()
@@ -473,6 +562,7 @@ jobs:
                           )
                           for fut in done:
                               ip = in_flight.pop(fut)
+                              tested_in_range += 1
                               with state_lock:
                                   stats["tested"] += 1
                               try:
@@ -486,7 +576,7 @@ jobs:
                                           range_found += 1
                                           last_found_ts = time.time()
                                           with print_lock:
-                                              print(f"   💎 کشف شد ({r}): {ip}")
+                                              print(f"   💎 کشف TCP/53 ({r}): {ip}")
                               except Exception:
                                   pass
 
@@ -495,37 +585,60 @@ jobs:
                       with print_lock:
                           total_now = len(found_set)
                           if skipped_large:
-                              print(f"   ⏱️ رنج بزرگ {r} پس از ۶۰ ثانیه عدم پاسخ رد شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                              print(f"   ⏱️ رنج بزرگ {r} پس از عبور از ۵,۰۰۰ آی‌پی و ۱ دقیقه عدم کشف جدید متوقف شد | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           elif range_found > 0:
-                              print(f"   ✅ پایان رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
+                              print(f"   ✅ پایان کامل رنج {r} | یافته‌ها: {range_found} | 🏆 کل: {total_now:,}")
                           else:
-                              print(f"   ❌ پایان رنج {r} | موردی یافت نشد | 🏆 کل: {total_now:,}")
+                              print(f"   ❌ پایان کامل رنج {r} | موردی یافت نشد | 🏆 کل: {total_now:,}")
 
-                  with concurrent.futures.ThreadPoolExecutor(max_workers=500) as ip_executor:
+                  range_iter = enumerate(target_ranges, 1)
+                  active_range_futs = {}
+                  timed_out = False
+
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=1000) as ip_executor:
                       with concurrent.futures.ThreadPoolExecutor(max_workers=20) as range_executor:
-                          range_futures = []
-                          for r_idx, r in enumerate(target_ranges, 1):
-                              if time.time() - start_ts >= max_seconds:
-                                  stop_event.set()
-                                  break
-                              range_futures.append(range_executor.submit(scan_one_range, r_idx, r, ip_executor))
+                          def fill_ranges():
+                              while len(active_range_futs) < 20:
+                                  if stop_event.is_set() or (time.time() - start_ts >= max_seconds):
+                                      break
+                                  try:
+                                      r_idx, r = next(range_iter)
+                                  except StopIteration:
+                                      break
+                                  active_range_futs[range_executor.submit(scan_one_range, r_idx, r, ip_executor)] = (r_idx, r)
 
-                          while range_futures:
+                          fill_ranges()
+                          while active_range_futs:
                               if time.time() - start_ts >= max_seconds:
+                                  timed_out = True
                                   stop_event.set()
+                                  for f in active_range_futs:
+                                      f.cancel()
                                   break
-                              done, not_done = concurrent.futures.wait(range_futures, timeout=2.0)
-                              range_futures = list(not_done)
+                              done, _ = concurrent.futures.wait(
+                                  active_range_futs.keys(),
+                                  timeout=2.0,
+                                  return_when=concurrent.futures.FIRST_COMPLETED,
+                              )
+                              for f in done:
+                                  active_range_futs.pop(f, None)
+                              fill_ranges()
+
+                  if timed_out:
+                      range_progress_msg = f"تایم به آخر رسید؛ تا رنج `{stats['highest_idx']:,}` از `{total_ranges:,}` (`{stats['last_range']}`) بررسی و نتایج ذخیره شد"
+                  else:
+                      range_progress_msg = f"تمامی `{total_ranges:,}` رنج از ابتدا تا انتها به‌طور کامل بررسی شدند"
 
                   p_date, p_file_time, p_disp_time = get_date_time()
                   out_file = f"{out_dir}/[{len(found_list)}_ریزالور_TCP53]__{p_date}__ساعت_{p_file_time}.txt"
                   with open(out_file, "w", encoding="utf-8") as f:
                       f.write(
-                          f"🔍 نتایج اسکن DNS TCP/53\n"
+                          f"🔍 نتایج اسکن پورت باز DNS TCP/53\n"
                           f"📅 تاریخ: {p_date} ساعت: {p_disp_time}\n"
+                          f"📊 وضعیت رنج‌ها: {range_progress_msg}\n"
                           f"کل آی‌پی تست‌شده: {stats['tested']:,}\n"
-                          f"کل ریزالورها: {len(found_list):,}\n"
-                          + "═" * 40 + "\n\n"
+                          f"کل ریزالورهای یافت‌شده: {len(found_list):,}\n"
+                          + "═" * 45 + "\n\n"
                       )
                       for ip in sorted(found_list, key=lambda x: ipaddress.IPv4Address(x)):
                           f.write(f"{ip}\n")
@@ -624,6 +737,7 @@ jobs:
                   print(f"📦 تعداد کل آی‌پی‌ها: {len(all_ips):,} | سقف زمان: {max_seconds // 60} دقیقه | کارگرهای همزمان: 25")
                   print("═" * 70)
 
+                  timed_out_cdn = False
                   with concurrent.futures.ThreadPoolExecutor(max_workers=25) as executor:
                       in_flight = {}
                       ip_iter = iter(all_ips)
@@ -641,6 +755,7 @@ jobs:
                       fill_cdn()
                       while in_flight:
                           if time.time() - start_ts >= max_seconds:
+                              timed_out_cdn = True
                               for f in in_flight:
                                   f.cancel()
                               break
@@ -664,6 +779,11 @@ jobs:
                                   print(f"📊 وضعیت پیشرفت: {stats['tested']:,}/{len(all_ips):,} | آی‌پی‌های تمیز: {len(found_list):,}")
                           fill_cdn()
 
+                  if timed_out_cdn:
+                      range_progress_msg = f"تایم ۲ ساعته به آخر رسید؛ `{stats['tested']:,}` از `{len(all_ips):,}` آی‌پی بررسی و ذخیره شد"
+                  else:
+                      range_progress_msg = f"تمامی `{len(all_ips):,}` آی‌پی به‌طور کامل بررسی شدند"
+
                   p_date, p_file_time, p_disp_time = get_date_time()
                   safe_sni = "".join(c if c.isalnum() or c in ".-_" else "_" for c in sni)
                   out_file = f"{out_dir}/[{len(found_list)}_آی‌پی_تمیز]__{safe_sni}__{p_date}__ساعت_{p_file_time}.txt"
@@ -680,6 +800,7 @@ jobs:
                           f.write(f"{ip}\n")
 
               elapsed_min = round((time.time() - start_ts) / 60, 1)
+              cpu_report, ram_report, disk_report = res_tracker.stop_and_summary(out_file)
 
               repo = os.environ.get("GITHUB_REPOSITORY", "")
               branch = os.environ.get("DEFAULT_BRANCH") or os.environ.get("GITHUB_REF_NAME", "main")
@@ -696,6 +817,10 @@ jobs:
                   "ELAPSED_MIN": f"{elapsed_min}",
                   "OUT_FILE": out_file,
                   "FILE_URL": file_url,
+                  "RANGE_PROGRESS_MSG": range_progress_msg,
+                  "CPU_REPORT": cpu_report,
+                  "RAM_REPORT": ram_report,
+                  "DISK_REPORT": disk_report,
                   "SKIP_COMMENT": "false",
               })
 
@@ -739,10 +864,14 @@ jobs:
           | شاخص | نتیجه |
           | :--- | :--- |
           | **عملیات** | $SCAN_MODE |
-          | **آی‌پی سرور** | \`$RUNNER_IP\` |
+          | **آی‌پی سرور اکشنز** | \`$RUNNER_IP\` |
+          | **وضعیت پیمایش** | $RANGE_PROGRESS_MSG |
           | **تعداد بررسی‌شده** | $TOTAL_TESTED |
-          | **تعداد سالم / کشف‌شده** | **$TOTAL_FOUND** |
+          | **تعداد کشف‌شده** | **$TOTAL_FOUND** |
           | **مدت زمان اجرا** | $ELAPSED_MIN دقیقه |
+          | **فشار CPU** | $CPU_REPORT |
+          | **مصرف RAM** | $RAM_REPORT |
+          | **فضای دیسک** | $DISK_REPORT |
 
           ### 🔗 لینک فایل نتایج
           👉 **[مشاهده و دانلود فایل نتایج ($TOTAL_FOUND مورد)]($FILE_URL)**"
